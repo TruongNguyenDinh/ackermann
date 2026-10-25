@@ -2,10 +2,12 @@
 <package format="3">
   <name>ackermann_mcu_bridge</name>
   <version>0.0.0</version>
-  <description>Placeholder C++ package for the physical robot MCU bridge.</description>
+  <description>USB serial bridge from the ESP32-S3 to wheel and IMU ROS topics.</description>
   <maintainer email="truongnd1124@gmail.com">rosdev</maintainer>
   <license>TODO: License declaration</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>

@@ -75,7 +75,7 @@ Visualization Manager:
           Show Axes: false
           Show Trail: false
           Value: true
-        laser_frame:
+        laser:
           Alpha: 1
           Show Axes: false
           Show Trail: false
@@ -140,7 +140,7 @@ Visualization Manager:
           Value: false
         front_right_wheel:
           Value: false
-        laser_frame:
+        laser:
           Value: true
         rear_axle:
           Value: false
@@ -162,7 +162,7 @@ Visualization Manager:
           base_link:
             chassis:
               base_laser:
-                laser_frame:
+                laser:
                   {}
             front_left_steer_link:
               front_left_wheel:

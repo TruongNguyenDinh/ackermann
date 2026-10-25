@@ -29,7 +29,7 @@ Rosbag2 tiếp tục dò topic sau khi khởi chạy. Topic được yêu cầu 
 
 | Dữ liệu | Nguồn | Lưu ý |
 | --- | --- | --- |
-| LiDAR 2D | `/scan` | Driver cần phát `sensor_msgs/LaserScan` trong `laser_frame`. |
+| LiDAR 2D | `/scan` | Driver cần phát `sensor_msgs/LaserScan` trong `laser`. |
 | IMU | `/imu/data` | Đầu ra dự kiến của MCU bridge; hiện chưa có node bridge trong dự án. |
 | Encoder sau | `/joint_states` | Góc và tốc độ bánh là giá trị suy ra. Count tích lũy thô cần topic MCU riêng sau này. |
 | Chuyển động, TF | `/odom`, `/tf`, `/tf_static` | Khôi phục `map → base_footprint` từ TF; riêng `/odom` chỉ ở hệ `odom`. |

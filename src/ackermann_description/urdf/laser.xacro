@@ -5,12 +5,12 @@
 
     <joint name="laser_joint" type="fixed">
       <parent link="base_laser"/>
-      <child link="laser_frame"/>
+      <child link="laser"/>
       <!-- Convert rear-axle/ground measurements to base_link coordinates. -->
       <origin xyz="0.0 0.0 ${lidar_height - wheel_radius}" rpy="0 0 0"/>
     </joint>
 
-    <link name="laser_frame">
+    <link name="laser">
       <visual>
         <geometry>
           <cylinder radius="0.05" length="0.04"/>
