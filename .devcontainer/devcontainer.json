@@ -14,7 +14,7 @@
 
     "workspaceFolder": "/home/rosdev/ros2_ws",
 
-    "workspaceMount": "source=${localWorkspaceFolder},target=/home/rosdev/ros2_ws/src,type=bind",
+    "workspaceMount": "source=${localWorkspaceFolder},target=/home/rosdev/ros2_ws,type=bind",
 
     "runArgs": [
         "--network=host",

@@ -9,7 +9,7 @@ Trên máy host, vào container ROS. Tên container có thể khác; xem bằng
 `docker ps --format '{{.Names}}'` nếu lệnh dưới đây không tìm thấy nó:
 
 ```bash
-docker exec -it stupefied_ellis bash
+docker exec -it ros2_humble bash
 ```
 
 Trong container, build package rồi source ROS và workspace:
@@ -48,7 +48,7 @@ Launch dùng `ackermann_odometry/launch/sim_slam.launch.py` với
 container:
 
 ```bash
-docker exec -it stupefied_ellis bash
+docker exec -it ros2_humble bash
 ```
 
 Source môi trường và chạy teleop. Terminal chạy launch không chuyển phím
@@ -112,14 +112,12 @@ ros2 topic echo --once /joint_states
 
 ## Chuyển từ laptop sang Raspberry Pi
 
-Chép **source** của workspace sang Pi rồi build lại trong container ROS 2
-Humble trên Pi (`aarch64`). Không chép `build/`, `install/`, `log/` từ laptop
-`x86_64` vì các file thực thi C++ không dùng chung kiến trúc. Giữ nguyên
-đường dẫn trong container `/home/rosdev/ros2_ws/src` và
-`/home/rosdev/ros2_ws/maps/my_map` vì launch và cấu hình SLAM đang dùng các
-đường dẫn đó. Thư mục `maps/` nằm **ngoài** bind mount source của Docker hiện
-tại, nên đồng bộ source không tự mang theo map. Nếu đã tạo map trên laptop,
-chép riêng các file pose graph `my_map.*` vào đúng thư mục `maps/` trên Pi.
+Clone toàn bộ repository trên Pi rồi build lại trong container ROS 2 Humble
+trên Pi (`aarch64`). Không chép `build/`, `install/`, `log/` từ laptop `x86_64`
+vì các file thực thi C++ không dùng chung kiến trúc. Docker mount gốc
+repository vào `/home/rosdev/ros2_ws`; các package vẫn ở `src/` và map ở
+`maps/my_map.*`. Nếu map trên xe mới hơn bản trong Git, đồng bộ lại các file
+map trước khi chạy localization.
 
 Trong container Pi, kiểm tra trước khi cấp lệnh chuyển động:
 

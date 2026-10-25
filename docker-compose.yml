@@ -32,7 +32,7 @@ services:
 
     volumes:
       # Workspace
-      - .:/home/rosdev/ros2_ws/src
+      - .:/home/rosdev/ros2_ws
 
       # X11
       - /tmp/.X11-unix:/tmp/.X11-unix:rw

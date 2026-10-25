@@ -1,4 +1,13 @@
 # ackermann
+
+## Git và Docker
+
+Clone cả repository rồi mở **thư mục gốc** trong VS Code hoặc chạy
+`docker compose up -d --build` tại thư mục gốc. Docker mount toàn bộ repository
+vào `/home/rosdev/ros2_ws`; các package ROS vẫn ở `src/`. Container Compose
+có tên `ros2_humble`. Trong container, chạy `cd /home/rosdev/ros2_ws && git
+status` để xem thay đổi, và build bằng `colcon build` sau khi source ROS Humble.
+
 ## Luu map
 ```bash
 # Lưu ảnh occupancy grid (để xem bằng map_server/RViz)
