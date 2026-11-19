@@ -16,12 +16,35 @@ def generate_launch_description():
     mapping_launch = os.path.join(
         odometry_share, 'launch', 'sim_slam.launch.py')
     mapping_params = os.path.join(odometry_share, 'config', 'slam.yaml')
+    lidar_launch = os.path.join(
+        get_package_share_directory('sllidar_ros2'),
+        'launch', 'sllidar_a1_launch.py')
     wheelbase = LaunchConfiguration('wheelbase')
 
     return LaunchDescription([
         DeclareLaunchArgument(
             'wheelbase', default_value='0.3187',
             description='Measured front-to-rear axle spacing in meters'),
+        DeclareLaunchArgument('mcu_port', default_value='/dev/ttyS0'),
+        DeclareLaunchArgument('mcu_baud', default_value='460800'),
+        DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
+        Node(
+            package='ackermann_mcu_bridge', executable='mcu_bridge',
+            name='mcu_bridge', output='screen',
+            parameters=[{
+                'port': LaunchConfiguration('mcu_port'),
+                'baud_rate': ParameterValue(
+                    LaunchConfiguration('mcu_baud'), value_type=int),
+                'wheelbase': ParameterValue(wheelbase, value_type=float),
+            }],
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(lidar_launch),
+            launch_arguments={
+                'serial_port': LaunchConfiguration('lidar_port'),
+                'frame_id': 'laser',
+            }.items(),
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(mapping_launch),
             launch_arguments={
@@ -40,7 +63,7 @@ def generate_launch_description():
             }],
         ),
         LogInfo(msg=(
-            'Keyboard teleop needs its own terminal: '
+            'Run keyboard teleop from the remote computer in the same ROS 2 domain: '
             'ros2 run teleop_twist_keyboard teleop_twist_keyboard '
             '--ros-args -r cmd_vel:=/cmd_vel')),
     ])

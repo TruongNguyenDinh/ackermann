@@ -7,7 +7,8 @@
       <parent link="base_laser"/>
       <child link="laser"/>
       <!-- Convert rear-axle/ground measurements to base_link coordinates. -->
-      <origin xyz="0.0 0.0 ${lidar_height - wheel_radius}" rpy="0 0 0"/>
+      <!-- The installed sensor's scan zero points toward the rear of the vehicle. -->
+      <origin xyz="0.0 0.0 ${lidar_height - wheel_radius}" rpy="0 0 3.141592653589793"/>
     </joint>
 
     <link name="laser">

@@ -15,9 +15,10 @@
   <exec_depend>ackermann_odometry</exec_depend>
   <exec_depend>ackermann_odometry_cpp</exec_depend>
   <exec_depend>ackermann_kinematics</exec_depend>
+  <exec_depend>ackermann_mcu_bridge</exec_depend>
+  <exec_depend>sllidar_ros2</exec_depend>
   <exec_depend>ackermann_navigation</exec_depend>
   <exec_depend>slam_toolbox</exec_depend>
-  <exec_depend>teleop_twist_keyboard</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

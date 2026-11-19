@@ -17,19 +17,19 @@ Trong container, build package rồi source ROS và workspace:
 ```bash
 source /opt/ros/humble/setup.bash
 cd /home/rosdev/ros2_ws
-colcon build --packages-select ackermann_bringup
+colcon build --packages-up-to ackermann_bringup
 source install/setup.bash
 ```
 
-Nếu chưa có teleop bàn phím, cài `ros-humble-teleop-twist-keyboard` trong
-container bằng tài khoản có quyền cài gói:
+Teleop chỉ cần trên máy tính điều khiển, không cần cài trên Pi. Nếu máy tính
+chưa có teleop, cài trong ROS container của máy tính:
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y ros-humble-teleop-twist-keyboard
 ```
 
-## Quét và lưu map
+## Bringup 1: Quét map bằng teleop từ máy tính
 
 **Terminal 1, trong container:**
 
@@ -41,38 +41,34 @@ ros2 launch ackermann_bringup mapping.launch.py
 
 Launch dùng `ackermann_odometry/launch/sim_slam.launch.py` với
 `ackermann_odometry/config/slam.yaml` ở chế độ `mapping`. Nó chạy
-`robot_state_publisher`, `ackermann_odometry_cpp`, `slam_toolbox` và
-`ackermann_kinematics` một lần. Không chạy Nav2.
+`robot_state_publisher`, MCU bridge, SLLiDAR, `ackermann_odometry_cpp`,
+`slam_toolbox` và `ackermann_kinematics` một lần. Không chạy Nav2.
 
-**Terminal 2, cũng trong container:** từ host mở terminal thứ hai rồi vào
-container:
-
-```bash
-docker exec -it ros2_humble bash
-```
-
-Source môi trường và chạy teleop. Terminal chạy launch không chuyển phím
-tương tác vào `teleop_twist_keyboard`.
+Teleop chạy trên máy tính điều khiển, không chạy trên Pi. Docker của máy tính
+và Pi cần dùng `network_mode: host`, cùng mạng LAN, cùng `ROS_DOMAIN_ID` và
+`ROS_LOCALHOST_ONLY=0`. Pi đang dùng `ROS_DOMAIN_ID=0`; cấu hình máy tính cùng
+giá trị. Trong terminal ROS trên máy tính:
 
 ```bash
 source /opt/ros/humble/setup.bash
-source /home/rosdev/ros2_ws/install/setup.bash
 ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel
 ```
 
-Lệnh `/cmd_vel` là `Twist` theo m/s và rad/s, đi qua node kinematics hiện tại;
-không phải góc servo chuẩn hóa. Bắt đầu ở tốc độ thấp và chỉ chạy khi bộ
-điều khiển phần cứng đã nhận được lệnh một cách an toàn.
+Pi chạy MCU bridge, LiDAR, odometry, SLAM và node kinematics; nó nhận `/cmd_vel`
+qua ROS 2. Launch không chạy teleop hay RViz trên Pi. Lệnh `/cmd_vel` là `Twist`
+theo m/s và rad/s, đi qua node kinematics hiện tại; không phải góc servo chuẩn
+hóa. Bắt đầu ở tốc độ thấp và xác nhận bộ điều khiển phần cứng đã nhận lệnh an
+toàn.
 
-**Sau khi quét xong:** dừng teleop ở terminal 2, giữ terminal 1 đang chạy,
-rồi lưu pose graph SLAM đúng đường dẫn mà cấu hình định vị dùng:
+**Sau khi quét xong:** dừng teleop trên máy tính, giữ launch mapping trên Pi
+đang chạy, rồi lưu pose graph SLAM vào thư mục map được mount từ host Pi:
 
 ```bash
-mkdir -p /home/rosdev/ros2_ws/maps
-ros2 service call /slam_toolbox/serialize_map slam_toolbox/srv/SerializePoseGraph "{filename: '/home/rosdev/ros2_ws/maps/my_map'}"
+mkdir -p /home/rosdev/ros2_ws/src/maps
+ros2 service call /slam_toolbox/serialize_map slam_toolbox/srv/SerializePoseGraph "{filename: '/home/rosdev/ros2_ws/src/maps/my_map'}"
 ```
 
-## Chạy định vị và Nav2
+## Bringup 2: Chạy xe tự động
 
 Sau khi lệnh lưu map thành công, dừng launch quét map ở terminal 1 bằng
 `Ctrl+C`. Chạy launch chính thức trong container đã source workspace:
@@ -83,25 +79,30 @@ source /home/rosdev/ros2_ws/install/setup.bash
 ros2 launch ackermann_bringup robot.launch.py
 ```
 
-Launch tái sử dụng `ackermann_navigation/launch/bringup_localization.launch.py`.
+Launch này không khởi chạy RViz, phù hợp với Pi không có giao diện đồ họa. Nó
+tái sử dụng `ackermann_navigation/launch/bringup_localization.launch.py`.
 Luồng đó chạy description, odometry, `slam_toolbox` ở chế độ `localization`
-với map đã serialize tại `/home/rosdev/ros2_ws/maps/my_map`, kinematics và
+với map đã serialize tại `/home/rosdev/ros2_ws/src/maps/my_map`, kinematics và
 Nav2. `slam_toolbox` cung cấp `/map` và `map -> odom`; không khởi chạy
 `map_server` riêng để tránh hai nguồn map. `params_file` và `wheelbase` là
 tham số launch có thể truyền khi cần, ví dụ `wheelbase:=0.3187`.
 
 ## Phần cứng cần có
 
-Cả hai launch yêu cầu driver LiDAR độc lập phát `/scan` với `frame_id=laser`
-và bridge MCU phát `/joint_states` cho hai bánh sau. Package
-`ackermann_mcu_bridge` đã có node nhận gói nhị phân từ ESP32, nhưng hai launch
-chưa tự chạy node này; firmware và cổng USB thực tế chưa được kiểm chứng.
-Driver RPLIDAR cũng chưa nằm trong workspace. Node odometry hiện đọc vận tốc
-bánh từ `/joint_states` và là nguồn
-duy nhất cho TF `odom -> base_footprint`. Node kinematics hiện xuất lệnh
-`/steering_controller/commands` và `/wheel_velocity_controller/commands`;
-bridge điều khiển phần cứng phải nhận các topic đó hoặc có adapter phù hợp.
-Không chạy `joint_state_publisher` demo cùng dữ liệu encoder xe thật.
+Cả hai launch tự gọi `ackermann_mcu_bridge` và `sllidar_ros2` A1. Mặc định
+ESP32 nối UART qua `/dev/ttyS0` (460800 baud trên Pi hiện tại), LiDAR nối USB tại
+`/dev/ttyUSB0` (115200 baud). Có thể truyền `mcu_port:=...` hoặc
+`lidar_port:=...` nếu tên cổng khác. Trên Pi, GPIO14 (pin 8, TX) nối MCU RX;
+GPIO15 (pin 10, RX) nối MCU TX; nối chung GND (pin 6). Đây là UART mức logic
+3.3 V, không đưa tín hiệu 5 V vào GPIO. Bật UART hardware và tắt serial login
+console trên Pi host (không phải trong container) bằng `sudo raspi-config`
+→ Interface Options → Serial Port, rồi kiểm tra `/dev/ttyS0` tồn tại.
+Driver phát `/scan` với `frame_id=laser`; bridge phát `/joint_states`,
+`/imu/data` và gửi lệnh bánh/servo về ESP32 theo
+[giao thức MCU](../ackermann_mcu_bridge/README.md). Firmware ESP32 phải triển
+khai chiều nhận lệnh và watchdog theo tài liệu đó. Node odometry duy nhất
+phát TF `odom -> base_footprint`. Không chạy `joint_state_publisher` demo
+hoặc bridge thứ hai cùng lúc.
 
 Khi driver và bridge đã chạy, có thể kiểm tra nguồn dữ liệu trước khi lái:
 
@@ -110,14 +111,14 @@ ros2 topic echo --once /scan
 ros2 topic echo --once /joint_states
 ```
 
-## Chuyển từ laptop sang Raspberry Pi
+## Chạy trên Raspberry Pi bằng Docker
 
-Clone toàn bộ repository trên Pi rồi build lại trong container ROS 2 Humble
-trên Pi (`aarch64`). Không chép `build/`, `install/`, `log/` từ laptop `x86_64`
-vì các file thực thi C++ không dùng chung kiến trúc. Docker mount gốc
-repository vào `/home/rosdev/ros2_ws`; các package vẫn ở `src/` và map ở
-`maps/my_map.*`. Nếu map trên xe mới hơn bản trong Git, đồng bộ lại các file
-map trước khi chạy localization.
+Build trong container ROS 2 Humble trên Pi (`aarch64`). Không chép `build/`,
+`install/`, `log/` từ laptop `x86_64` vì executable C++ không dùng chung kiến
+trúc. Trên Pi, `/home/rosdev/robot_ws` được mount vào
+`/home/rosdev/ros2_ws/src`; source package và thư mục `maps/` nằm trong mount
+này để map tồn tại khi container được tạo lại. Đặt map đã lưu tại
+`/home/rosdev/robot_ws/maps/my_map.*` trước khi chạy định vị.
 
 Trong container Pi, kiểm tra trước khi cấp lệnh chuyển động:
 
@@ -125,17 +126,18 @@ Trong container Pi, kiểm tra trước khi cấp lệnh chuyển động:
 uname -m                         # Pi 64-bit: aarch64
 source /opt/ros/humble/setup.bash
 cd /home/rosdev/ros2_ws
-colcon build --packages-up-to ackermann_bringup ackermann_mcu_bridge
+colcon build --packages-up-to ackermann_bringup
 source install/setup.bash
-ls -l maps/my_map.*              # cần khi chạy robot.launch.py
-ls -l /dev/serial/by-id/         # xác định cổng MCU và LiDAR
+ls -l src/maps/my_map.*          # cần khi chạy robot.launch.py
+ls -l /dev/ttyS0 /dev/ttyUSB0    # UART MCU và USB LiDAR
 ros2 pkg prefix ackermann_bringup
 ros2 pkg prefix ackermann_mcu_bridge
+ros2 pkg prefix sllidar_ros2
 ```
 
-Chạy bridge riêng theo [hướng dẫn MCU](../ackermann_mcu_bridge/README.md),
-chạy driver RPLIDAR riêng, rồi xác nhận dữ liệu và TF trước khi khởi chạy
-mapping hoặc Nav2:
+Chạy đúng một trong hai launch trên Pi; launch sẽ mở UART MCU và USB LiDAR. Launch
+quét map nhận lệnh teleop từ máy tính qua ROS 2. Launch tự hành không mở RViz.
+Xác nhận dữ liệu và TF trước khi cấp lệnh chuyển động:
 
 ```bash
 ros2 topic echo --once /joint_states
@@ -145,24 +147,28 @@ ros2 run tf2_ros tf2_echo odom base_footprint
 ros2 run tf2_ros tf2_echo base_footprint laser
 ```
 
-Dockerfile và `devcontainer.json` hiện yêu cầu `--gpus=all`; Compose cũng yêu
-cầu GPU và `/dev/dri`. Các thiết lập này dành cho laptop và có thể làm
-container Pi không khởi động nếu Pi không đáp ứng. Cần có cấu hình Docker Pi
-phù hợp trước khi triển khai; việc thay đổi cấu trúc Docker sẽ được thống
-nhất riêng. Container phải nhìn thấy **cả** thiết bị serial ESP32 và LiDAR.
+Container Pi cần `network_mode: host` để DDS khám phá máy tính trong LAN và
+quyền truy cập thiết bị UART/USB (nhóm `tty` cho `/dev/ttyS0`, `dialout` cho
+LiDAR). Kiểm tra `docker compose ps`, `docker exec -it ros2_humble bash`,
+`/dev/ttyS0` và `/dev/ttyUSB0` trước khi launch. `sllidar_ros2/` hiện
+là Git repository lồng, chưa được repo chính theo dõi. Nếu chép toàn bộ
+workspace bằng `rsync`, phải chép cả thư mục `src/sllidar_ros2`. Nếu clone
+riêng repo chính trên Pi, lấy đúng bản driver đang dùng trước khi build:
+
+```bash
+cd /home/rosdev/ros2_ws/src
+git clone https://github.com/Slamtec/sllidar_ros2.git
+git -C sllidar_ros2 checkout 34300099fadfc772965962dec837bf436706188f
+```
+
 Nếu laptop và Pi cùng `ROS_DOMAIN_ID=0`, chỉ chạy một nguồn cho mỗi TF/topic
 điều khiển (`/odom`, `/joint_states`, `/scan`, Nav2) để tránh dữ liệu trùng.
 
-Hiện node kinematics mới phát lệnh ROS đến
-`/steering_controller/commands` và `/wheel_velocity_controller/commands`.
-MCU bridge mới nhận dữ liệu đo, **chưa gửi lệnh về ESP32**; do đó build và có
-path Nav2 chưa đủ để bánh xe thật chạy. Cần hoàn thiện giao thức lệnh xuống
-MCU, giới hạn an toàn và kiểm tra chiều bánh/góc lái ở tốc độ thấp trước khi
-cho Nav2 điều khiển. Không thể xác nhận hành vi của phần cứng chỉ bằng build
-trên laptop.
+Bridge trên Pi đã gửi gói lệnh tới MCU; firmware ESP32 **chưa có trong
+repository** và phải tuân theo giao thức cùng watchdog trong README của
+`ackermann_mcu_bridge`. Không thể xác nhận xe thật chạy chỉ bằng build trên
+laptop. Kiểm tra chiều bánh/góc lái ở tốc độ thấp trước khi bật Nav2.
 
-Bridge hiện chỉ phát joint state của **hai bánh sau**. Khi
-`publish_joint_states:=false` trong bringup, các joint động của bánh trước
-chưa có nguồn joint state, nên RViz có thể thiếu TF cho bánh trước. Cần đưa
-góc lái lệnh và vị trí quay bánh trước vào `/joint_states` khi tích hợp điều
-khiển thật; góc lái từ lệnh chỉ là ước lượng vì servo không có phản hồi.
+Bridge phát joint state của bánh sau từ encoder và trạng thái **ước lượng**
+cho hai bánh trước. Góc lái trước là góc lệnh; servo không có cảm biến phản hồi.
+Vị trí quay bánh trước cũng không có encoder.

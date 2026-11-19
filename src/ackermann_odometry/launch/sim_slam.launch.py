@@ -53,7 +53,6 @@ def generate_launch_description():
         output='screen',
     )
 
-
     slam_node = Node(
         package='slam_toolbox',
         executable=slam_executable,
@@ -104,7 +103,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'slam_executable',
             default_value='async_slam_toolbox_node',
-            description='async_slam_toolbox_node (mapping) hoac localization_slam_toolbox_node (localization)'
+            description=(
+                'async_slam_toolbox_node (mapping) hoac '
+                'localization_slam_toolbox_node (localization)')
         ),
         DeclareLaunchArgument(
             'wheelbase',

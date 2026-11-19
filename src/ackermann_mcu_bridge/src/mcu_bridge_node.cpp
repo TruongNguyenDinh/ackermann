@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -19,10 +20,12 @@
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "sensor_msgs/msg/magnetic_field.hpp"
 #include "sensor_msgs/msg/temperature.hpp"
+#include "std_msgs/msg/float64_multi_array.hpp"
 
 namespace
 {
 constexpr size_t kPacketSize = 72;
+constexpr size_t kCommandSize = 22;
 constexpr size_t kMaxEncodedSize = 128;
 constexpr uint8_t kProtocolVersion = 1;
 constexpr uint8_t kImuValid = 0x01;
@@ -61,6 +64,53 @@ uint16_t crc16_ccitt(const uint8_t * data, size_t size)
     }
   }
   return crc;
+}
+
+void write_u16_le(uint8_t * data, uint16_t value)
+{
+  data[0] = static_cast<uint8_t>(value);
+  data[1] = static_cast<uint8_t>(value >> 8);
+}
+
+void write_u32_le(uint8_t * data, uint32_t value)
+{
+  for (size_t i = 0; i < 4; ++i) {
+    data[i] = static_cast<uint8_t>(value >> (8 * i));
+  }
+}
+
+void write_float_le(uint8_t * data, float value)
+{
+  uint32_t bits;
+  std::memcpy(&bits, &value, sizeof(bits));
+  write_u32_le(data, bits);
+}
+
+std::vector<uint8_t> cobs_encode(const uint8_t * raw, size_t size)
+{
+  std::vector<uint8_t> encoded(1, 0);
+  size_t code_index = 0;
+  uint8_t code = 1;
+  for (size_t i = 0; i < size; ++i) {
+    if (raw[i] == 0) {
+      encoded[code_index] = code;
+      code_index = encoded.size();
+      encoded.push_back(0);
+      code = 1;
+    } else {
+      encoded.push_back(raw[i]);
+      ++code;
+      if (code == 0xff) {
+        encoded[code_index] = code;
+        code_index = encoded.size();
+        encoded.push_back(0);
+        code = 1;
+      }
+    }
+  }
+  encoded[code_index] = code;
+  encoded.push_back(0);
+  return encoded;
 }
 
 bool cobs_decode(const std::vector<uint8_t> & encoded, std::vector<uint8_t> & decoded)
@@ -132,13 +182,27 @@ public:
   McuBridge()
   : Node("mcu_bridge")
   {
-    port_ = declare_parameter<std::string>("port", "/dev/ttyACM0");
+    port_ = declare_parameter<std::string>("port", "/dev/ttyS0");
     baud_rate_ = declare_parameter<int>("baud_rate", 460800);
     counts_per_revolution_ = declare_parameter<double>("counts_per_revolution", 27000.0);
     max_sample_gap_ = declare_parameter<double>("max_sample_gap", 0.5);
+    wheelbase_ = declare_parameter<double>("wheelbase", 0.3187);
+    front_track_ = declare_parameter<double>("front_track", 0.3118);
+    steering_axis_offset_ = declare_parameter<double>("steering_axis_offset", 0.0369);
+    max_steering_angle_ = declare_parameter<double>("max_steering_angle", 0.261799);
+    max_wheel_velocity_ = declare_parameter<double>("max_wheel_velocity", 20.0);
+    command_timeout_ = declare_parameter<double>("command_timeout", 0.3);
+    mcu_watchdog_ms_ = declare_parameter<int>("mcu_watchdog_ms", 200);
     if (port_.empty() || counts_per_revolution_ <= 0.0 ||
       !std::isfinite(counts_per_revolution_) || max_sample_gap_ <= 0.0 ||
-      !std::isfinite(max_sample_gap_))
+      !std::isfinite(max_sample_gap_) || !std::isfinite(wheelbase_) ||
+      wheelbase_ <= 0.0 || !std::isfinite(front_track_) || front_track_ <= 0.0 ||
+      !std::isfinite(steering_axis_offset_) || steering_axis_offset_ < 0.0 ||
+      front_track_ <= 2.0 * steering_axis_offset_ ||
+      !std::isfinite(max_steering_angle_) || max_steering_angle_ <= 0.0 ||
+      max_steering_angle_ >= 1.0 || !std::isfinite(max_wheel_velocity_) ||
+      max_wheel_velocity_ <= 0.0 || !std::isfinite(command_timeout_) ||
+      command_timeout_ <= 0.0 || mcu_watchdog_ms_ < 50 || mcu_watchdog_ms_ > 1000)
     {
       throw std::invalid_argument("Invalid port or encoder parameters");
     }
@@ -156,8 +220,16 @@ public:
       "/imu/mag", rclcpp::SensorDataQoS());
     temperature_pub_ = create_publisher<sensor_msgs::msg::Temperature>(
       "/imu/temperature", rclcpp::SensorDataQoS());
+    steering_sub_ = create_subscription<std_msgs::msg::Float64MultiArray>(
+      "/steering_controller/commands", 10,
+      std::bind(&McuBridge::steering_callback, this, std::placeholders::_1));
+    wheel_sub_ = create_subscription<std_msgs::msg::Float64MultiArray>(
+      "/wheel_velocity_controller/commands", 10,
+      std::bind(&McuBridge::wheel_callback, this, std::placeholders::_1));
     timer_ = create_wall_timer(
       std::chrono::milliseconds(5), std::bind(&McuBridge::poll_serial, this));
+    command_timer_ = create_wall_timer(
+      std::chrono::milliseconds(50), std::bind(&McuBridge::send_command, this));
     RCLCPP_INFO(
       get_logger(), "USB MCU bridge: %s at %d baud, %.0f counts/revolution",
       port_.c_str(), baud_rate_, counts_per_revolution_);
@@ -209,6 +281,10 @@ private:
     discard_frame_ = false;
     have_previous_ = false;
     have_time_anchor_ = false;
+    have_steering_command_ = false;
+    have_wheel_command_ = false;
+    tx_frame_.clear();
+    tx_offset_ = 0;
     RCLCPP_INFO(get_logger(), "Connected to %s", port_.c_str());
     return true;
   }
@@ -224,6 +300,10 @@ private:
     discard_frame_ = false;
     have_previous_ = false;
     have_time_anchor_ = false;
+    have_steering_command_ = false;
+    have_wheel_command_ = false;
+    tx_frame_.clear();
+    tx_offset_ = 0;
   }
 
   void poll_serial()
@@ -282,6 +362,117 @@ private:
     }
   }
 
+  void steering_callback(const std_msgs::msg::Float64MultiArray::SharedPtr msg)
+  {
+    if (msg->data.size() != 2 || !std::isfinite(msg->data[0]) ||
+      !std::isfinite(msg->data[1]))
+    {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000, "Rejected invalid steering command");
+      have_steering_command_ = false;
+      return;
+    }
+    const double steering_left =
+      std::clamp(msg->data[0], -max_steering_angle_, max_steering_angle_);
+    const double steering_right =
+      std::clamp(msg->data[1], -max_steering_angle_, max_steering_angle_);
+    const double half_track = (front_track_ - 2.0 * steering_axis_offset_) / 2.0;
+    const double left_tangent = std::tan(steering_left);
+    const double right_tangent = std::tan(steering_right);
+    const double from_left =
+      wheelbase_ * left_tangent / (wheelbase_ + half_track * left_tangent);
+    const double from_right =
+      wheelbase_ * right_tangent / (wheelbase_ - half_track * right_tangent);
+    if (!std::isfinite(from_left) || !std::isfinite(from_right) ||
+      std::abs(std::atan(from_left) - std::atan(from_right)) > 0.05)
+    {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000, "Steering commands disagree with Ackermann geometry");
+      have_steering_command_ = false;
+      return;
+    }
+    steering_center_ = std::clamp(
+      std::atan(0.5 * (from_left + from_right)),
+      -max_steering_angle_, max_steering_angle_);
+    steering_left_ = steering_left;
+    steering_right_ = steering_right;
+    last_steering_command_ = std::chrono::steady_clock::now();
+    have_steering_command_ = true;
+  }
+
+  void wheel_callback(const std_msgs::msg::Float64MultiArray::SharedPtr msg)
+  {
+    if (msg->data.size() != 2 || !std::isfinite(msg->data[0]) ||
+      !std::isfinite(msg->data[1]))
+    {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000, "Rejected invalid wheel command");
+      have_wheel_command_ = false;
+      return;
+    }
+    wheel_left_ = std::clamp(msg->data[0], -max_wheel_velocity_, max_wheel_velocity_);
+    wheel_right_ = std::clamp(msg->data[1], -max_wheel_velocity_, max_wheel_velocity_);
+    last_wheel_command_ = std::chrono::steady_clock::now();
+    have_wheel_command_ = true;
+  }
+
+  void flush_command()
+  {
+    while (fd_ >= 0 && tx_offset_ < tx_frame_.size()) {
+      const ssize_t written = ::write(
+        fd_, tx_frame_.data() + tx_offset_, tx_frame_.size() - tx_offset_);
+      if (written > 0) {
+        tx_offset_ += static_cast<size_t>(written);
+      } else if (written < 0 && errno == EINTR) {
+        continue;
+      } else if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+        return;
+      } else {
+        disconnect("serial command write failed");
+        return;
+      }
+    }
+    if (tx_offset_ == tx_frame_.size()) {
+      tx_frame_.clear();
+      tx_offset_ = 0;
+    }
+  }
+
+  void send_command()
+  {
+    if (fd_ < 0) {
+      return;
+    }
+    if (!tx_frame_.empty()) {
+      flush_command();
+      if (!tx_frame_.empty() || fd_ < 0) {
+        return;
+      }
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const bool fresh_steering = have_steering_command_ &&
+      std::chrono::duration<double>(now - last_steering_command_).count() < command_timeout_;
+    const bool fresh_wheels = have_wheel_command_ &&
+      std::chrono::duration<double>(now - last_wheel_command_).count() < command_timeout_;
+    const bool paired = have_steering_command_ && have_wheel_command_ &&
+      std::abs(std::chrono::duration<double>(
+        last_steering_command_ - last_wheel_command_).count()) < 0.1;
+    const bool move = fresh_steering && fresh_wheels && paired;
+
+    uint8_t raw[kCommandSize]{};
+    raw[0] = kProtocolVersion;
+    raw[1] = 0x10;  // Pi-to-MCU drive command.
+    write_u32_le(&raw[2], command_sequence_++);
+    write_float_le(&raw[6], static_cast<float>(move ? wheel_left_ : 0.0));
+    write_float_le(&raw[10], static_cast<float>(move ? wheel_right_ : 0.0));
+    write_float_le(&raw[14], static_cast<float>(steering_center_));
+    write_u16_le(&raw[18], static_cast<uint16_t>(mcu_watchdog_ms_));
+    write_u16_le(&raw[20], crc16_ccitt(raw, 20));
+    tx_frame_ = cobs_encode(raw, sizeof(raw));
+    tx_offset_ = 0;
+    flush_command();
+  }
+
   void publish_sample(const Sample & sample)
   {
     if (have_origin_ && sample.time_us <= last_time_us_) {
@@ -333,12 +524,15 @@ private:
       const double dt = static_cast<double>(sample.time_us - last_time_us_) * 1e-6;
       if (dt <= max_sample_gap_) {
         const double factor = kTwoPi / counts_per_revolution_;
-        left_velocity =
+        const double left_delta =
           (static_cast<double>(sample.left_count) - static_cast<double>(last_left_count_)) *
-          factor / dt;
-        right_velocity =
+          factor;
+        const double right_delta =
           (static_cast<double>(sample.right_count) - static_cast<double>(last_right_count_)) *
-          factor / dt;
+          factor;
+        left_velocity = left_delta / dt;
+        right_velocity = right_delta / dt;
+        front_wheel_position_ += 0.5 * (left_delta + right_delta);
       } else {
         // Do not turn a long serial pause into one large motion estimate.
         RCLCPP_WARN(get_logger(), "MCU sample gap %.3f s; skipping wheel velocity", dt);
@@ -352,12 +546,17 @@ private:
 
     sensor_msgs::msg::JointState joints;
     joints.header.stamp = stamp;
-    joints.name = {"rear_left_wheel_joint", "rear_right_wheel_joint"};
+    joints.name = {
+      "rear_left_wheel_joint", "rear_right_wheel_joint",
+      "front_left_steer_joint", "front_right_steer_joint",
+      "front_left_wheel_joint", "front_right_wheel_joint"};
     const double factor = kTwoPi / counts_per_revolution_;
     joints.position = {
       (static_cast<double>(sample.left_count) - static_cast<double>(left_origin_)) * factor,
-      (static_cast<double>(sample.right_count) - static_cast<double>(right_origin_)) * factor};
-    joints.velocity = {left_velocity, right_velocity};
+      (static_cast<double>(sample.right_count) - static_cast<double>(right_origin_)) * factor,
+      steering_left_, steering_right_, front_wheel_position_, front_wheel_position_};
+    joints.velocity = {left_velocity, right_velocity, 0.0, 0.0,
+      0.5 * (left_velocity + right_velocity), 0.5 * (left_velocity + right_velocity)};
     joint_pub_->publish(joints);
 
     if ((sample.flags & kImuValid) != 0 &&
@@ -397,6 +596,26 @@ private:
   int baud_rate_{460800};
   double counts_per_revolution_{27000.0};
   double max_sample_gap_{0.5};
+  double wheelbase_{0.3187};
+  double front_track_{0.3118};
+  double steering_axis_offset_{0.0369};
+  double max_steering_angle_{0.261799};
+  double max_wheel_velocity_{20.0};
+  double command_timeout_{0.3};
+  int mcu_watchdog_ms_{200};
+  double steering_left_{0.0};
+  double steering_right_{0.0};
+  double steering_center_{0.0};
+  double wheel_left_{0.0};
+  double wheel_right_{0.0};
+  double front_wheel_position_{0.0};
+  bool have_steering_command_{false};
+  bool have_wheel_command_{false};
+  std::chrono::steady_clock::time_point last_steering_command_{};
+  std::chrono::steady_clock::time_point last_wheel_command_{};
+  uint32_t command_sequence_{0};
+  std::vector<uint8_t> tx_frame_;
+  size_t tx_offset_{0};
   int fd_{-1};
   std::chrono::steady_clock::time_point last_open_attempt_{};
   std::vector<uint8_t> frame_;
@@ -413,10 +632,13 @@ private:
   int64_t right_origin_{0};
   rclcpp::Time anchor_ros_{0, 0, RCL_ROS_TIME};
   rclcpp::TimerBase::SharedPtr timer_;
+  rclcpp::TimerBase::SharedPtr command_timer_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
   rclcpp::Publisher<sensor_msgs::msg::MagneticField>::SharedPtr mag_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Temperature>::SharedPtr temperature_pub_;
+  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr steering_sub_;
+  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr wheel_sub_;
 };
 
 int main(int argc, char ** argv)

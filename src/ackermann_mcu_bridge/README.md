@@ -1,10 +1,10 @@
 # ESP32-S3 ↔ Raspberry Pi: `ackermann_mcu_bridge`
 
 Tài liệu này là **hợp đồng dữ liệu phiên bản 1** để viết firmware ESP32-S3.
-Node C++ `mcu_bridge` trên Pi nhận gói nhị phân qua USB serial và công bố dữ
-liệu encoder/IMU cho ROS 2 Humble. Firmware và cổng USB thực tế chưa được kiểm
-tra trên xe. Giao thức này **chỉ truyền dữ liệu đo từ ESP32 lên Pi**; chưa có
-gói lệnh lái, tốc độ động cơ, E-stop hoặc phản hồi góc servo theo chiều ngược lại.
+Node C++ `mcu_bridge` trên Pi nhận encoder/IMU và gửi lệnh bánh/servo qua UART
+GPIO. Firmware và đường UART thực tế chưa được kiểm tra trên xe; servo S20F
+không có phản hồi góc. Firmware PlatformIO hiện nằm trong thư mục
+[`firmware/`](firmware/).
 
 ## 1. Mẫu đo ESP32 cần tạo
 
@@ -50,7 +50,7 @@ phản hồi góc nên không thể tạo ra giá trị góc lái thực từ c�
 Firmware phải quy đổi dấu/trục về hệ `imu_link` trước khi gửi. Node odometry
 trên Pi dùng `gz` cùng encoder và chờ hai topic có cùng timestamp.
 
-## 2. Khung nhị phân trên USB serial
+## 2. Khung nhị phân trên UART
 
 **Trình tự bắt buộc:** tạo đúng 72 byte `raw` → tính CRC trên `raw[0..69]` →
 ghi CRC vào `raw[70..71]` → mã hóa toàn bộ 72 byte bằng **COBS** → gửi byte
@@ -93,8 +93,9 @@ chỉ phát `/joint_states`. Nếu chỉ từ kế hợp lệ (bit 1), bridge v�
 
 ### Mẫu C++ để đóng gói trên ESP32-S3
 
-Đây là phần đóng gói độc lập với thư viện ICM-20948/encoder. Dùng đối tượng
-USB serial thực tế của board thay cho `Serial` nếu firmware chọn cổng khác.
+Đây là phần đóng gói độc lập với thư viện ICM-20948/encoder. Dùng UART phần
+cứng nối tới Pi; USB chỉ dành cho log chẩn đoán và không được trộn log ASCII
+vào UART dữ liệu.
 
 ```cpp
 #include <cstddef>
@@ -181,10 +182,9 @@ Trong vòng lấy mẫu, đọc đồng bộ count và IMU, lưu
 `send_sample(Serial, sample)`, rồi tăng `sequence`. Dùng tốc
 độ gửi khởi đầu **100 Hz** để kiểm tra; đây là giá trị thử, không phải tần số
 đã đo hoặc yêu cầu cố định. 74 byte × 100 Hz ≈ **7,4 kB/s** dữ liệu ứng dụng.
-ESP32-S3 có thể dùng USB native hoặc USB-UART tùy board; chọn đúng cổng trong
-firmware và đúng thiết bị `/dev/ttyACM*` hoặc `/dev/ttyUSB*` trên Pi. Bridge
-cấu hình mặc định `460800` baud; trên USB CDC native giá trị này có thể chỉ
-là thiết lập danh nghĩa.
+UART GPIO của Pi dùng `460800` baud theo cấu hình bridge. Firmware dùng GPIO10
+TX và GPIO11 RX trên ESP32-S3-N16R8; xem [`firmware/README.md`](firmware/README.md)
+để đối chiếu dây và nạp firmware.
 
 ### Vector mẫu để so byte
 
@@ -228,26 +228,83 @@ ngắt lớn hơn `max_sample_gap=0.5 s` có vận tốc bánh bằng 0. Count t
 `ackermann_odometry_cpp` ghép `/imu/data` với `/joint_states` theo timestamp và
 hợp nhất `gz` với yaw rate từ encoder. Nếu IMU thiếu/sai timestamp, nó dùng
 encoder. `gyro_weight=0.8` hiện là giá trị khởi tạo **chưa hiệu chỉnh trên xe**.
-Bridge không tính `/odom`, không phát TF và không gửi lệnh về ESP32. Chỉ một
-node odometry được phát `odom → base_footprint`.
+Bridge không tính `/odom` hoặc phát TF. Chỉ một node odometry được phát
+`odom → base_footprint`. `/joint_states` còn chứa góc lái bánh trước theo
+**lệnh** và vị trí quay bánh trước ước lượng từ encoder sau để RViz hiển thị;
+đó không phải phép đo góc servo hay encoder bánh trước.
 
-## 4. Chạy trên Pi và kiểm tra lần đầu
+## 4. Lệnh điều khiển Pi → ESP32
 
-Trong container ROS 2 Humble đã thấy thiết bị USB:
+Bridge đăng ký `/steering_controller/commands` (hai góc bánh trước, trái rồi
+phải, **rad**) và `/wheel_velocity_controller/commands` (hai vận tốc bánh sau,
+trái rồi phải, **rad/s**). Đây là đầu ra hiện tại của `ackermann_kinematics`.
+Bridge quy đổi hai góc Ackermann thành **một góc lái ảo ở giữa trục trước**
+`delta` vì xe thật chỉ có một servo. `delta > 0` là cua trái; firmware tự ánh
+xạ góc này sang PWM theo cơ cấu lái thực tế sau khi hiệu chỉnh. Không coi
+`delta` là độ rộng xung PWM hoặc góc servo đo được.
+
+Mỗi **50 ms**, Pi gửi một gói `raw` 22 byte, CRC-16/CCITT-FALSE trên byte
+`0..19`, mã hóa COBS toàn bộ gói, rồi thêm byte kết thúc `0x00`. Mọi số dùng
+little-endian; `float32` là IEEE-754. Gói COBS có 23 byte, tổng **24 byte**
+trên dây. Đây là chiều Pi → MCU trên **cùng UART** với mẫu đo chiều ngược.
+
+| Offset | Byte | Trường | Đơn vị / ý nghĩa |
+| ---: | ---: | --- | --- |
+| 0 | 1 | `version` | `0x01` |
+| 1 | 1 | `type` | `0x10` = lệnh drive |
+| 2 | 4 | `sequence` | `uint32`, tăng một mỗi gói, được phép tràn |
+| 6 | 4 | `left_wheel_rad_s` | `float32`, dương khi xe đi tới |
+| 10 | 4 | `right_wheel_rad_s` | `float32`, dương khi xe đi tới |
+| 14 | 4 | `center_steering_rad` | `float32`, trái dương, phải âm |
+| 18 | 2 | `watchdog_ms` | `uint16`, mặc định 200 ms |
+| 20 | 2 | `crc16` | CRC của byte 0–19, little-endian |
+
+Lệnh bánh được giới hạn tại `±20 rad/s`; góc lái trong giới hạn `±0.261799`
+rad. Nếu một trong hai topic thiếu/quá `command_timeout=0.3 s`, bridge gửi
+**hai vận tốc bằng 0** và giữ góc lái gần nhất. Hai topic phải được nhận
+cách nhau dưới 0.1 s để tránh ghép lệnh lái mới với vận tốc cũ. Mất UART
+sẽ không còn lệnh;
+**firmware phải tự dừng hai động cơ** nếu không nhận gói hợp lệ trước
+`watchdog_ms`, khi CRC/version/type sai hoặc khi lệnh không hữu hạn. Gói stop
+(`left=right=0`) vẫn phải được firmware xử lý. Chỉ gói hợp lệ mới làm mới
+watchdog; không dùng dữ liệu đo chiều lên để làm mới watchdog điều khiển.
+Servo không có phản hồi nên phải hiệu chỉnh PWM trung tâm/giới hạn và có nút
+dừng khẩn cấp phần cứng trước khi cho xe tự lái. Firmware nên chặn vận tốc
+ngoài giới hạn và không suy vận tốc động cơ từ `cmd_vel` thêm lần nữa.
+
+Vector đối chiếu firmware: gói stop với `sequence=1`, cả ba `float32=0.0`,
+`watchdog_ms=200` có CRC `0x9c9a`. Toàn bộ 24 byte trên dây là:
+
+```text
+04 01 10 01 01 01 01 01 01 01 01 01 01 01 01 01
+01 01 02 c8 03 9a 9c 00
+```
+
+ESP32 giải COBS, kiểm tra `raw` dài đúng 22 byte, CRC và các trường trước
+khi dùng lệnh. Khi khởi động hoặc mất lệnh quá hạn, đặt lệnh tốc độ hai bánh
+về 0 ngay; không tái dùng lệnh cũ sau khi Pi kết nối lại.
+
+## 5. Chạy trên Pi và kiểm tra lần đầu
+
+Trong container ROS 2 Humble đã thấy UART GPIO và thiết bị LiDAR USB:
 
 ```bash
 source /opt/ros/humble/setup.bash
 cd /home/rosdev/ros2_ws
 colcon build --packages-select ackermann_mcu_bridge ackermann_odometry_cpp
 source install/setup.bash
-ls -l /dev/serial/by-id/ /dev/ttyACM* /dev/ttyUSB* 2>/dev/null
+ls -l /dev/ttyS0 /dev/ttyUSB0
 ros2 run ackermann_mcu_bridge mcu_bridge --ros-args \
-  -p port:=/dev/ttyACM0 -p baud_rate:=460800 -p counts_per_revolution:=27000
+  -p port:=/dev/ttyS0 -p baud_rate:=460800 -p counts_per_revolution:=27000
 ```
 
-Dùng `/dev/serial/by-id/...` thay `/dev/ttyACM0` nếu có để tên cổng không đổi
-sau khi cắm lại. Cho container quyền truy cập thiết bị USB; bridge sẽ báo lỗi
-mở cổng nếu thiếu quyền. Mở terminal khác để xem dữ liệu:
+Trên Pi 4 hiện tại, `/dev/serial0` trỏ tới `/dev/ttyS0`. GPIO14/TX (pin 8)
+nối MCU RX; GPIO15/RX (pin 10) nối MCU TX; nối chung GND (pin 6). Đây là mức
+UART logic 3.3 V, không nối tín hiệu 5 V. Bật UART hardware và tắt serial login
+console trên Pi host bằng `sudo raspi-config` → Interface Options → Serial
+Port, rồi khởi động lại Pi. Container cần thấy `/dev/ttyS0` và được thêm vào
+nhóm `tty`. Mở
+terminal khác để xem dữ liệu:
 
 ```bash
 ros2 topic echo --once /joint_states
@@ -258,9 +315,10 @@ ros2 topic hz /joint_states
 
 Kiểm tra thủ công trước khi chạy xe: đứng yên thì count/gyro gần ổn định; đẩy
 xe tiến thì **cả hai count tăng**; quay trái thì `gz` dương. Nếu không đúng,
-sửa dấu/trục trên ESP32 rồi mới tinh chỉnh odometry. Chưa thêm bridge vào
-`ackermann_bringup` vì firmware chưa phát gói v1; chạy bridge riêng trong lúc
-phát triển. Driver RPLIDAR phát `/scan` với `frame_id=laser` là luồng riêng.
+sửa dấu/trục trên ESP32 rồi mới tinh chỉnh odometry. Hai launch của
+`ackermann_bringup` đã gọi bridge và driver SLLiDAR; **không chạy thêm một
+bridge riêng** khi đang dùng các launch này. Có thể chạy riêng bridge như trên
+để kiểm tra giao thức trước khi chạy toàn bộ robot.
 
 ## Tài liệu tham chiếu
 

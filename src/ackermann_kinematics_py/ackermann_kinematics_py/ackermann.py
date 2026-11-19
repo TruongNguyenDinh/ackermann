@@ -270,7 +270,8 @@ class AckermannKinematicsNode(Node):
         steering_left: float,
         steering_right: float,
     ) -> float:
-        """Estimate body yaw rate from the current front wheel angles.
+        """
+        Estimate body yaw rate from the current front wheel angles.
 
         During steering rate limiting the two wheels may not yet form an
         exact Ackermann pair. Estimate the yaw rate that best satisfies both
@@ -484,13 +485,13 @@ class AckermannKinematicsNode(Node):
 
         steering_msg = Float64MultiArray()
 
-        steering_msg.data = [steering_left,steering_right]
+        steering_msg.data = [steering_left, steering_right]
 
         self.steering_pub.publish(steering_msg)
 
         # PUBLISH WHEEL VELOCITY
         wheel_msg = Float64MultiArray()
-        wheel_msg.data = [wheel_left,wheel_right]
+        wheel_msg.data = [wheel_left, wheel_right]
         self.wheel_pub.publish(wheel_msg)
         # DEBUG
         self.get_logger().debug(
@@ -505,6 +506,7 @@ class AckermannKinematicsNode(Node):
             f"{wheel_right:.3f})"
         )
 
+
 def main(args=None):
     rclpy.init(args=args)
     node = AckermannKinematicsNode()
@@ -514,14 +516,16 @@ def main(args=None):
         pass
     finally:
         steering_msg = Float64MultiArray()
-        steering_msg.data = [0.0,0.0]
+        steering_msg.data = [0.0, 0.0]
         node.steering_pub.publish(steering_msg)
 
         wheel_msg = Float64MultiArray()
 
-        wheel_msg.data = [0.0,0.0]
+        wheel_msg.data = [0.0, 0.0]
         node.wheel_pub.publish(wheel_msg)
         node.destroy_node()
         rclpy.shutdown()
+
+
 if __name__ == "__main__":
     main()
