@@ -1,0 +1,13 @@
+# Robot dimensions, in meters and radians.
+# This is the ONLY place to change them: the URDF, the kinematics node,
+# the MCU bridge and the odometry node all read this file.
+# "/**" means "every node"; a node ignores the values it does not use.
+/**:
+  ros__parameters:
+    wheelbase: 0.3187              # front axle to rear axle
+    front_track: 0.3118            # left to right front wheel center
+    rear_track: 0.3118             # left to right rear wheel center
+    wheel_radius: 0.063
+    steering_axis_offset: 0.0369   # steering pivot inside the front wheel center
+    max_steering_angle: 0.261799   # 15 degrees, inside front wheel
+    max_wheel_velocity: 20.0       # rad/s

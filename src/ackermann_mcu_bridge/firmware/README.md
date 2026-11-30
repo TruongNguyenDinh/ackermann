@@ -32,13 +32,13 @@ driver/servo signal ground to the MCU ground.
 The encoder ISR counts both transitions on channel A (X2); channel B determines
 direction. The configured scale is 27,000 counts per wheel revolution. Verify
 that both counts increase when the robot is pushed forward; change
-`kLeftEncoderSign` or `kRightEncoderSign` in `include/robot_config.h` if needed.
+`kLeftEncoderSign` or `kRightEncoderSign` in `ackermann_esp32s3/robot_config.h` if needed.
 
 Motor output is open loop: duty is proportional to the commanded wheel speed
 (20 rad/s = `kMotorPwmLimit`). Nav2's 0.26 m/s limit is only about 16% duty,
 which may not overcome friction. With the wheels off the ground, raise the USB
 test speed (`v,0`) until the wheels just start turning, then set `kMotorPwmMin`
-(default `0`) slightly below that duty in **both** `robot_config.h` copies.
+(default `0`) slightly below that duty in `ackermann_esp32s3/robot_config.h`.
 
 ## Nạp bằng Arduino IDE
 
@@ -46,8 +46,8 @@ Mở `ackermann_esp32s3/ackermann_esp32s3.ino`. Khi copy sang máy khác,
 copy **cả thư mục `ackermann_esp32s3`** (5 file). Arduino IDE tự biên dịch
 `robot_firmware.cpp` chứa `setup()` / `loop()` và `protocol_v1.cpp`.
 Chỉnh chân, dấu encoder và thông số servo tại tab `robot_config.h`.
-Đây là bản độc lập được chuyển từ firmware PlatformIO hiện tại; khi chỉnh sửa,
-hãy dùng các file trong thư mục sketch. Hai bản không tự đồng bộ thay đổi.
+PlatformIO cũng build chính thư mục này (`src_dir` trong `platformio.ini`),
+nên chỉ có một bản mã nguồn firmware.
 
 1. Trong Preferences → Additional Boards Manager URLs, thêm:
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`.
@@ -111,7 +111,7 @@ pio device monitor -b 115200 --port /dev/ttyACM0
 USB serial supports diagnostics and explicit bench-test commands. The monitor prints MCU/IMU/gyro/command status
 once per second while connected. The Pi data link is `Serial1` with RX=GPIO10 and TX=GPIO11 at
 460800 baud; never print text to that UART. Protocol implementation is in
-`src/protocol_v1.cpp` and matches `ackermann_mcu_bridge/README.md`.
+`ackermann_esp32s3/protocol_v1.cpp` and matches `ackermann_mcu_bridge/README.md`.
 
 ## Control behavior and calibration
 

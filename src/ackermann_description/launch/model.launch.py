@@ -14,13 +14,11 @@ def generate_launch_description():
     xacro_file = os.path.join(description_share, 'urdf', 'ackermann.urdf.xacro')
     rviz_config = os.path.join(description_share, 'rviz2', 'rviz.rviz')
 
-    wheelbase = LaunchConfiguration('wheelbase')
     lidar_x_rear_axle = LaunchConfiguration('lidar_x_rear_axle')
     lidar_height = LaunchConfiguration('lidar_height')
     robot_description = ParameterValue(
         Command([
             'xacro ', xacro_file,
-            ' wheelbase:=', wheelbase,
             ' lidar_x_rear_axle:=', lidar_x_rear_axle,
             ' lidar_height:=', lidar_height,
         ]),
@@ -54,8 +52,6 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
-        DeclareLaunchArgument(
-            'wheelbase', default_value='0.3187', description='Wheelbase in meters'),
         DeclareLaunchArgument(
             'lidar_x_rear_axle', default_value='0.240',
             description='LiDAR optical frame x position from rear axle in meters'),

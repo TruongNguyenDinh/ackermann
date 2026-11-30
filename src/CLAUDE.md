@@ -10,7 +10,7 @@ Most package READMEs are in Vietnamese and contain the detailed hardware and pro
 
 - This is a ROS 2 Humble colcon workspace. The **workspace root is the parent directory** (`/home/ndtruong/ackermann`, which holds `build/`, `install/`, `log/`, and `maps/`), and the packages are here in `src/`. Run colcon from the root.
 - The workspace runs inside Docker. The repo root is mounted at `/home/rosdev/ros2_ws` (see `../docker-compose.yml` and `../.devcontainer/`). Enter it with `docker exec -it <container> bash`.
-- The target is a **physical robot** (Raspberry Pi 4 + ESP32-S3 + RPLIDAR A1). Gazebo is not used, so don't add simulation dependencies. The `sim_slam.launch.py` name is legacy: it now runs the real-hardware odometry with wall time.
+- The target is a **physical robot** (Raspberry Pi 4 + ESP32-S3 + RPLIDAR A1). Gazebo is not used, so don't add simulation dependencies.
 - Build on the Pi itself (aarch64). Never copy `build/` or `install/` between the x86 laptop and the Pi.
 - `sllidar_ros2/` is the vendored Slamtec driver (it was previously a nested git repo, pinned to commit `34300099…`). Keep your changes there minimal.
 
@@ -45,7 +45,7 @@ ros2 run ackermann_mcu_bridge mcu_bridge --ros-args -p port:=/dev/ttyS0 -p baud_
 
 Save a map during mapping with the `/slam_toolbox/serialize_map` service. `robot.launch.py` loads `/home/rosdev/ros2_ws/src/maps/my_map` by default (from `ackermann_navigation/config/slam.yaml`). Override it with `slam_map_file:=<path without extension>`.
 
-The ESP32 firmware (`ackermann_mcu_bridge/firmware/`) is **not** part of colcon. Build it with PlatformIO (`platformio.ini`, env `esp32-s3-n16r8`) from `include/` and `src/`, or with the Arduino IDE from `ackermann_esp32s3/`. These two copies are **maintained separately and do not sync automatically**, so apply a firmware change to both.
+The ESP32 firmware (`ackermann_mcu_bridge/firmware/`) is **not** part of colcon. The only source is the Arduino sketch folder `ackermann_esp32s3/`; build it with the Arduino IDE or with PlatformIO (`platformio.ini` sets `src_dir` to that folder, env `esp32-s3-n16r8`).
 
 ## Architecture: data flow on the robot
 
@@ -67,9 +67,8 @@ sllidar_ros2 → /scan (frame `laser`) → slam_toolbox → /map + TF map→odom
 ```
 
 How the launch files compose:
-- `ackermann_bringup/mapping.launch.py` starts the bridge and LiDAR, then includes `ackermann_odometry/launch/sim_slam.launch.py`. That file includes `ackermann_description/model.launch.py` with `publish_joint_states:=false launch_rviz:=false`, starts the C++ odometry after 3 s and `async_slam_toolbox_node` after 6 s, using `ackermann_odometry/config/slam.yaml`. The bringup launch then adds the kinematics node.
-- `ackermann_bringup/robot.launch.py` starts the bridge and LiDAR, then includes `ackermann_navigation/launch/bringup_localization.launch.py`. That file reuses `sim_slam.launch.py` with `localization_slam_toolbox_node` and `ackermann_navigation/config/slam.yaml`, adds kinematics, and starts `nav2_bringup.launch.py` after 15 s. slam_toolbox serves `/map`; don't add a separate `map_server`.
-- The `wheelbase` launch argument (default `0.3187`) is passed to the URDF xacro, the kinematics node, and the bridge. Keep geometry consistent across URDF, kinematics, the bridge, and odometry. Shared values: rear track `0.3118`, wheel radius `0.063`, steering axis offset `0.0369`, max steering `0.261799` rad, max wheel speed 20 rad/s.
+- `ackermann_bringup/mapping.launch.py` and `robot.launch.py` are flat: each lists every node it starts (model.launch.py for TF, bridge, LiDAR include, C++ odometry, kinematics, slam_toolbox after 6 s). Mapping uses `async_slam_toolbox_node` with `ackermann_odometry/config/slam.yaml`; robot uses `localization_slam_toolbox_node` with `ackermann_navigation/config/slam.yaml` plus `map_file_name` from the `slam_map_file` launch argument, and includes `nav2_bringup.launch.py` after 15 s. slam_toolbox serves `/map`; don't add a separate `map_server`.
+- Robot dimensions live only in `ackermann_description/config/robot.yaml` (wheelbase, tracks, wheel radius, steering axis offset, max steering angle, max wheel speed). The URDF reads it with `xacro.load_yaml`, and the launches pass it to the bridge, kinematics, and odometry nodes. The node code defaults are only fallbacks for `ros2 run`.
 
 Invariants to preserve:
 - Exactly **one** publisher each of `odom→base_footprint`, `/joint_states`, `/scan`, and Nav2. Don't run `joint_state_publisher`, a second bridge, or the legacy Python `ackermann_odometry/odom_node.py` alongside the bringup. The laptop and the Pi share `ROS_DOMAIN_ID=0`, so duplicates are possible across machines too.

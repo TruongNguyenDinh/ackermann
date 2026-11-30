@@ -39,7 +39,7 @@ source /home/rosdev/ros2_ws/install/setup.bash
 ros2 launch ackermann_bringup mapping.launch.py
 ```
 
-Launch dùng `ackermann_odometry/launch/sim_slam.launch.py` với
+Mọi node đều được liệt kê ngay trong `mapping.launch.py`; SLAM dùng
 `ackermann_odometry/config/slam.yaml` ở chế độ `mapping`. Nó chạy
 `robot_state_publisher`, MCU bridge, SLLiDAR, `ackermann_odometry_cpp`,
 `slam_toolbox` và `ackermann_kinematics` một lần. Không chạy Nav2.
@@ -79,15 +79,15 @@ source /home/rosdev/ros2_ws/install/setup.bash
 ros2 launch ackermann_bringup robot.launch.py
 ```
 
-Launch này không khởi chạy RViz, phù hợp với Pi không có giao diện đồ họa. Nó
-tái sử dụng `ackermann_navigation/launch/bringup_localization.launch.py`.
-Luồng đó chạy description, odometry, `slam_toolbox` ở chế độ `localization`
+Launch này không khởi chạy RViz, phù hợp với Pi không có giao diện đồ họa. Mọi
+node đều được liệt kê ngay trong `robot.launch.py`: description, bridge, LiDAR,
+odometry, `slam_toolbox` ở chế độ `localization`
 với map đã serialize tại `/home/rosdev/ros2_ws/src/maps/my_map`, kinematics và
 Nav2. `slam_toolbox` cung cấp `/map` và `map -> odom`; không khởi chạy
-`map_server` riêng để tránh hai nguồn map. `params_file` và `wheelbase` là
-tham số launch có thể truyền khi cần, ví dụ `wheelbase:=0.3187`.
-Nếu map nằm ở chỗ khác, truyền `slam_map_file:=/đường/dẫn/my_map` (không có
-đuôi file); để trống thì dùng `map_file_name` trong `ackermann_navigation/config/slam.yaml`.
+`map_server` riêng để tránh hai nguồn map. Nếu map nằm ở chỗ khác, truyền
+`slam_map_file:=/đường/dẫn/my_map` (không có đuôi file). `params_file` chọn
+file cấu hình Nav2 khác. Kích thước xe (wheelbase, track, bán kính bánh, góc lái
+tối đa) chỉ sửa ở **một chỗ**: `ackermann_description/config/robot.yaml`.
 
 ## Phần cứng cần có
 

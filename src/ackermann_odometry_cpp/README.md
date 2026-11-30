@@ -62,9 +62,8 @@ ros2 run ackermann_kinematics ackerman_kinematic
 ```
 
 Run only one wheel odometry node and one publisher for `odom -> base_footprint`.
-The existing `ackermann_odometry/launch/sim_slam.launch.py` now selects this C++
-executable. Despite its legacy filename, it uses wall time and disables the
-robot-only viewer's synthetic joint-state publisher and RViz process. It still needs a real
+`ackermann_bringup/launch/mapping.launch.py` and `robot.launch.py` start this
+executable with `ackermann_description/config/robot.yaml`. It still needs a real
 encoder source on `/joint_states` and a real LiDAR driver on `/scan`; these
 hardware drivers are not supplied by this workspace.
 
