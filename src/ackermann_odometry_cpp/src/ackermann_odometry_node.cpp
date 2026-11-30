@@ -14,6 +14,27 @@
 #include "sensor_msgs/msg/joint_state.hpp"
 #include "tf2_ros/transform_broadcaster.h"
 
+namespace
+{
+// Parameter checks. Each error message names the parameter that is wrong.
+void require(bool condition, const std::string & message)
+{
+  if (!condition) {
+    throw std::invalid_argument(message);
+  }
+}
+
+void require_positive(const std::string & name, double value)
+{
+  require(std::isfinite(value) && value > 0.0, name + " must be a positive number");
+}
+
+void require_zero_or_positive(const std::string & name, double value)
+{
+  require(std::isfinite(value) && value >= 0.0, name + " must be zero or positive");
+}
+}  // namespace
+
 class AckermannOdometry : public rclcpp::Node
 {
 public:
@@ -33,21 +54,18 @@ public:
     stationary_speed_threshold_ = declare_parameter<double>(
       "stationary_speed_threshold", 0.005);
     imu_frame_ = declare_parameter<std::string>("imu_frame", "imu_link");
-    for (const double value : {wheel_radius_, rear_track_, max_dt_}) {
-      if (!std::isfinite(value) || value <= 0.0) {
-        throw std::invalid_argument(
-                "wheel_radius, rear_track and max_dt must be positive and finite");
-      }
-    }
-    if (!std::isfinite(gyro_weight_) || gyro_weight_ < 0.0 || gyro_weight_ > 1.0 ||
-      !std::isfinite(gyro_z_bias_) || !std::isfinite(max_gyro_disagreement_) ||
-      max_gyro_disagreement_ <= 0.0 || !std::isfinite(imu_sync_tolerance_) ||
-      imu_sync_tolerance_ < 0.0 || !std::isfinite(imu_wait_timeout_) ||
-      imu_wait_timeout_ <= 0.0 || !std::isfinite(stationary_speed_threshold_) ||
-      stationary_speed_threshold_ < 0.0 || imu_frame_.empty())
-    {
-      throw std::invalid_argument("Invalid IMU fusion parameters");
-    }
+    require_positive("wheel_radius", wheel_radius_);
+    require_positive("rear_track", rear_track_);
+    require_positive("max_dt", max_dt_);
+    require(
+      std::isfinite(gyro_weight_) && gyro_weight_ >= 0.0 && gyro_weight_ <= 1.0,
+      "gyro_weight must be between 0.0 and 1.0");
+    require(std::isfinite(gyro_z_bias_), "gyro_z_bias must be a number");
+    require_positive("max_gyro_disagreement", max_gyro_disagreement_);
+    require_zero_or_positive("imu_sync_tolerance", imu_sync_tolerance_);
+    require_positive("imu_wait_timeout", imu_wait_timeout_);
+    require_zero_or_positive("stationary_speed_threshold", stationary_speed_threshold_);
+    require(!imu_frame_.empty(), "imu_frame must not be empty");
 
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("/odom", 10);
     if (publish_tf_) {

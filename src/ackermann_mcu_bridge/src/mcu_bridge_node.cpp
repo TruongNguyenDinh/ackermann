@@ -6,7 +6,6 @@
 #include <cstring>
 #include <fcntl.h>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -31,6 +30,23 @@ constexpr uint8_t kProtocolVersion = 1;
 constexpr uint8_t kImuValid = 0x01;
 constexpr uint8_t kMagValid = 0x02;
 constexpr double kTwoPi = 2.0 * 3.14159265358979323846;
+// Clock sync: each sample moves the offset estimate 1% toward the measured
+// value (about 1 s time constant at 100 Hz). A difference above 1 s is a jump.
+constexpr double kClockFilterGain = 0.01;
+constexpr int64_t kClockJumpNs = 1000000000;
+
+// Parameter checks. Each error message names the parameter that is wrong.
+void require(bool condition, const std::string & message)
+{
+  if (!condition) {
+    throw std::invalid_argument(message);
+  }
+}
+
+void require_positive(const std::string & name, double value)
+{
+  require(std::isfinite(value) && value > 0.0, name + " must be a positive number");
+}
 
 template<typename T>
 T read_le(const uint8_t * data)
@@ -195,26 +211,34 @@ public:
     max_wheel_velocity_ = declare_parameter<double>("max_wheel_velocity", 20.0);
     command_timeout_ = declare_parameter<double>("command_timeout", 0.3);
     mcu_watchdog_ms_ = declare_parameter<int>("mcu_watchdog_ms", 200);
-    if (port_.empty() || (left_encoder_sign_ != 1 && left_encoder_sign_ != -1) ||
-      (right_encoder_sign_ != 1 && right_encoder_sign_ != -1) ||
-      counts_per_revolution_ <= 0.0 ||
-      !std::isfinite(counts_per_revolution_) || max_sample_gap_ <= 0.0 ||
-      !std::isfinite(max_sample_gap_) || !std::isfinite(wheelbase_) ||
-      wheelbase_ <= 0.0 || !std::isfinite(front_track_) || front_track_ <= 0.0 ||
-      !std::isfinite(steering_axis_offset_) || steering_axis_offset_ < 0.0 ||
-      front_track_ <= 2.0 * steering_axis_offset_ ||
-      !std::isfinite(max_steering_angle_) || max_steering_angle_ <= 0.0 ||
-      max_steering_angle_ >= 1.0 || !std::isfinite(max_wheel_velocity_) ||
-      max_wheel_velocity_ <= 0.0 || !std::isfinite(command_timeout_) ||
-      command_timeout_ <= 0.0 || mcu_watchdog_ms_ < 50 || mcu_watchdog_ms_ > 1000)
-    {
-      throw std::invalid_argument("Invalid port or encoder parameters");
-    }
-    if (baud_rate_ != 115200 && baud_rate_ != 230400 &&
-      baud_rate_ != 460800 && baud_rate_ != 921600)
-    {
-      throw std::invalid_argument("baud_rate must be 115200, 230400, 460800 or 921600");
-    }
+    require(!port_.empty(), "port must not be empty");
+    require(
+      baud_rate_ == 115200 || baud_rate_ == 230400 ||
+      baud_rate_ == 460800 || baud_rate_ == 921600,
+      "baud_rate must be 115200, 230400, 460800 or 921600");
+    require(
+      left_encoder_sign_ == 1 || left_encoder_sign_ == -1,
+      "left_encoder_sign must be 1 or -1");
+    require(
+      right_encoder_sign_ == 1 || right_encoder_sign_ == -1,
+      "right_encoder_sign must be 1 or -1");
+    require_positive("counts_per_revolution", counts_per_revolution_);
+    require_positive("max_sample_gap", max_sample_gap_);
+    require_positive("wheelbase", wheelbase_);
+    require_positive("front_track", front_track_);
+    require(
+      std::isfinite(steering_axis_offset_) && steering_axis_offset_ >= 0.0,
+      "steering_axis_offset must be zero or positive");
+    require(
+      front_track_ > 2.0 * steering_axis_offset_,
+      "front_track must be larger than 2 * steering_axis_offset");
+    require_positive("max_steering_angle", max_steering_angle_);
+    require(max_steering_angle_ < 1.0, "max_steering_angle must be below 1.0 rad");
+    require_positive("max_wheel_velocity", max_wheel_velocity_);
+    require_positive("command_timeout", command_timeout_);
+    require(
+      mcu_watchdog_ms_ >= 50 && mcu_watchdog_ms_ <= 1000,
+      "mcu_watchdog_ms must be between 50 and 1000");
 
     joint_pub_ = create_publisher<sensor_msgs::msg::JointState>(
       "/joint_states", rclcpp::SensorDataQoS());
@@ -286,7 +310,7 @@ private:
     frame_.clear();
     discard_frame_ = false;
     have_previous_ = false;
-    have_time_anchor_ = false;
+    have_clock_offset_ = false;
     have_steering_command_ = false;
     have_wheel_command_ = false;
     tx_frame_.clear();
@@ -305,7 +329,7 @@ private:
     frame_.clear();
     discard_frame_ = false;
     have_previous_ = false;
-    have_time_anchor_ = false;
+    have_clock_offset_ = false;
     have_steering_command_ = false;
     have_wheel_command_ = false;
     tx_frame_.clear();
@@ -487,7 +511,7 @@ private:
         return;
       }
       have_previous_ = false;
-      have_time_anchor_ = false;
+      have_clock_offset_ = false;
       have_origin_ = false;
       RCLCPP_WARN(get_logger(), "MCU timestamp reset; rebasing encoder counts");
     }
@@ -497,27 +521,27 @@ private:
       return;
     }
 
+    // Convert the MCU sample time to ROS time:
+    //   stamp = MCU time + clock offset
+    // The offset ("ROS time minus MCU time") is measured on every sample and
+    // smoothed, so serial delay jitter does not shake the stamps, while the
+    // slow drift between the ESP32 clock and the Pi clock is still followed.
     const rclcpp::Time now = get_clock()->now();
-    if (!have_time_anchor_) {
-      anchor_ros_ = now;
-      anchor_mcu_us_ = sample.time_us;
-      have_time_anchor_ = true;
-    }
-    const uint64_t elapsed_us = sample.time_us - anchor_mcu_us_;
-    if (elapsed_us > static_cast<uint64_t>(std::numeric_limits<int64_t>::max() / 1000)) {
-      return;
-    }
-    const rclcpp::Time stamp(
-      anchor_ros_.nanoseconds() + static_cast<int64_t>(elapsed_us) * 1000,
-      now.get_clock_type());
-    if (std::abs((now - stamp).seconds()) > 1.0) {
-      RCLCPP_WARN_THROTTLE(
-        get_logger(), *get_clock(), 2000,
-        "MCU clock and ROS clock differ by more than 1 s; waiting for resync");
+    const int64_t mcu_time_ns = static_cast<int64_t>(sample.time_us) * 1000;
+    const int64_t measured_offset_ns = now.nanoseconds() - mcu_time_ns;
+    if (!have_clock_offset_) {
+      clock_offset_ns_ = measured_offset_ns;
+      have_clock_offset_ = true;
+    } else if (std::abs(measured_offset_ns - clock_offset_ns_) > kClockJumpNs) {
+      // A large jump (Pi stalled or its clock was changed): start again.
+      RCLCPP_WARN(get_logger(), "MCU clock and ROS clock jumped apart; resynchronizing");
+      clock_offset_ns_ = measured_offset_ns;
       have_previous_ = false;
-      have_time_anchor_ = false;
-      return;
+    } else {
+      const double error_ns = static_cast<double>(measured_offset_ns - clock_offset_ns_);
+      clock_offset_ns_ += static_cast<int64_t>(kClockFilterGain * error_ns);
     }
+    const rclcpp::Time stamp(mcu_time_ns + clock_offset_ns_, now.get_clock_type());
 
     double left_velocity = 0.0;
     double right_velocity = 0.0;
@@ -632,15 +656,14 @@ private:
   bool discard_frame_{false};
   bool have_previous_{false};
   bool have_origin_{false};
-  bool have_time_anchor_{false};
+  bool have_clock_offset_{false};
+  int64_t clock_offset_ns_{0};
   uint32_t last_sequence_{0};
   uint64_t last_time_us_{0};
-  uint64_t anchor_mcu_us_{0};
   double last_left_count_{0.0};
   double last_right_count_{0.0};
   double left_origin_{0.0};
   double right_origin_{0.0};
-  rclcpp::Time anchor_ros_{0, 0, RCL_ROS_TIME};
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr command_timer_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_pub_;

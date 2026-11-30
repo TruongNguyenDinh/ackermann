@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "geometry_msgs/msg/twist.hpp"
@@ -18,6 +19,19 @@ constexpr double kZero = 1e-6;
 double clamp(double value, double low, double high)
 {
   return std::max(low, std::min(value, high));
+}
+
+// Parameter checks. Each error message names the parameter that is wrong.
+void require(bool condition, const std::string & message)
+{
+  if (!condition) {
+    throw std::invalid_argument(message);
+  }
+}
+
+void require_positive(const std::string & name, double value)
+{
+  require(std::isfinite(value) && value > 0.0, name + " must be a positive number");
 }
 
 struct KinematicResult
@@ -107,19 +121,24 @@ public:
       declare_parameter<double>("steering_alignment_tolerance", 0.035);
     command_timeout_ = declare_parameter<double>("command_timeout", 0.5);
 
-    for (const double value : {wheelbase, front_track, steering_track, rear_track, wheel_radius,
-        max_steering_angle_, max_wheel_velocity_, max_steering_rate_, command_timeout_})
-    {
-      if (!std::isfinite(value) || value <= 0.0) {
-        throw std::invalid_argument("Geometry and motion limits must be finite and positive");
-      }
-    }
-    if (!std::isfinite(steering_axis_offset) || steering_axis_offset < 0.0 ||
-      max_steering_angle_ >= std::acos(-1.0) / 2.0 ||
-      !std::isfinite(steering_alignment_tolerance_) || steering_alignment_tolerance_ < 0.0)
-    {
-      throw std::invalid_argument("Invalid steering angle or alignment tolerance");
-    }
+    require_positive("wheelbase", wheelbase);
+    require_positive("front_track", front_track);
+    require_positive("rear_track", rear_track);
+    require_positive("wheel_radius", wheel_radius);
+    require(
+      std::isfinite(steering_axis_offset) && steering_axis_offset >= 0.0,
+      "steering_axis_offset must be zero or positive");
+    require_positive("front_track - 2 * steering_axis_offset", steering_track);
+    require_positive("max_steering_angle", max_steering_angle_);
+    require(
+      max_steering_angle_ < std::acos(-1.0) / 2.0,
+      "max_steering_angle must be below 90 degrees (pi/2 rad)");
+    require_positive("max_wheel_velocity", max_wheel_velocity_);
+    require_positive("max_steering_rate", max_steering_rate_);
+    require_positive("command_timeout", command_timeout_);
+    require(
+      std::isfinite(steering_alignment_tolerance_) && steering_alignment_tolerance_ >= 0.0,
+      "steering_alignment_tolerance must be zero or positive");
 
     wheelbase_ = wheelbase;
     steering_track_ = steering_track;
@@ -356,9 +375,10 @@ private:
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  auto node = std::make_shared<AckermannKinematicsNode>();
-  rclcpp::spin(node);
-  node->publish_stop();
+  // No stop message is sent here: after Ctrl+C ROS is already shut down, so
+  // publishing would do nothing. The MCU bridge sends zero wheel speed by
+  // itself when commands stop arriving (its command_timeout parameter).
+  rclcpp::spin(std::make_shared<AckermannKinematicsNode>());
   rclcpp::shutdown();
   return 0;
 }
