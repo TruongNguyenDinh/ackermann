@@ -30,7 +30,7 @@ Rosbag2 tiếp tục dò topic sau khi khởi chạy. Topic được yêu cầu 
 | Dữ liệu | Nguồn | Lưu ý |
 | --- | --- | --- |
 | LiDAR 2D | `/scan` | Driver cần phát `sensor_msgs/LaserScan` trong `laser`. |
-| IMU | `/imu/data` | Đầu ra dự kiến của MCU bridge; hiện chưa có node bridge trong dự án. |
+| IMU | `/imu/data` | Do `ackermann_mcu_bridge` phát, frame `imu_link`. |
 | Encoder sau | `/joint_states` | Góc và tốc độ bánh là giá trị suy ra. Count tích lũy thô cần topic MCU riêng sau này. |
 | Chuyển động, TF | `/odom`, `/tf`, `/tf_static` | Khôi phục `map → base_footprint` từ TF; riêng `/odom` chỉ ở hệ `odom`. |
 | Map tĩnh | `/map`, bản sao map tùy chọn | Bản sao xác định chính xác map dùng trong phiên. |
@@ -38,7 +38,7 @@ Rosbag2 tiếp tục dò topic sau khi khởi chạy. Topic được yêu cầu 
 | Lệnh Nav2 và lệnh đã làm mượt | `/cmd_vel_nav`, `/cmd_vel` | Đơn vị m/s và rad/s; chưa phải lệnh chuẩn hóa gửi MCU. |
 | Lệnh sau động học | `/steering_controller/commands`, `/wheel_velocity_controller/commands` | Là góc/tốc độ *yêu cầu*, không phải phản hồi góc servo thực tế. |
 
-[`ackermann_mcu_bridge`](../ackermann_mcu_bridge/README.md) hiện chỉ có khung package và tài liệu. Vì thế IMU và count thô chỉ có dữ liệu sau khi firmware và bridge được triển khai. Dự án hiện cũng chưa có topic được xác nhận cho goal nhận qua Nav2 action, nguồn điều khiển `nav2`/`teleop`, cặp lệnh chuẩn hóa `[-1, 1]`, hay lệnh MCU thực nhận. Khi các giao diện đó được định nghĩa, thêm **tên topic thực tế** vào `config/topics.yaml`. Không gán nhãn `/cmd_vel` là góc lái đo được hoặc lệnh MCU thực thi.
+[`ackermann_mcu_bridge`](../ackermann_mcu_bridge/README.md) phát `/joint_states` và `/imu/data` từ firmware ESP32; count encoder thô chưa có topic riêng. Dự án hiện cũng chưa có topic được xác nhận cho goal nhận qua Nav2 action, nguồn điều khiển `nav2`/`teleop`, cặp lệnh chuẩn hóa `[-1, 1]`, hay lệnh MCU thực nhận. Khi các giao diện đó được định nghĩa, thêm **tên topic thực tế** vào `config/topics.yaml`. Không gán nhãn `/cmd_vel` là góc lái đo được hoặc lệnh MCU thực thi.
 
 ## Kế hoạch tạo dữ liệu và học
 

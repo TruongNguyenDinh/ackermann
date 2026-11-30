@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-`AGENTS.md` in this directory holds the project rules and is authoritative. Its **Mandatory Change Control** section matters most: do not create, delete, rename, or move packages/files, and do not change dependencies, build systems, interfaces, or architecture, without explicit user approval. Some parts of `AGENTS.md` are out of date. `small-warehouse-world` no longer exists. The container name it gives (`elegant_jennings`) differs from the Compose name (`ros2_humble`). Run `docker ps --format '{{.Names}}'` to find the real one.
+`AGENTS.md` in this directory holds the project rules and is authoritative. Its **Mandatory Change Control** section matters most: do not create, delete, rename, or move packages/files, and do not change dependencies, build systems, interfaces, or architecture, without explicit user approval.
 
 Most package READMEs are in Vietnamese and contain the detailed hardware and protocol contracts. Read them before you change a node's interface.
 

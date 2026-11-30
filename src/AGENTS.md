@@ -4,11 +4,12 @@
 
 This repository is a ROS 2 Humble workspace. Each top-level package is built independently with `colcon`:
 
-- `ackermann_description` contains URDF/Xacro, launch files, RViz settings, and controller configuration.
-- `ackermann_kinematics` and `ackermann_msg` are C++ packages; `ackermann_kinematics_py` is the Python kinematics package.
-- `ackermann_odometry` and `ackermann_navigation` contain Python nodes, launch files, and Nav2/SLAM configuration. Their tests live in each package's `test/` directory.
-- `small-warehouse-world` contains Gazebo worlds, models, maps, and launch files.
-- `.devcontainer/` and `docker-compose.yml` define the ROS development container.
+- `ackermann_bringup` holds the two robot launches: `mapping.launch.py` (online mapping) and `robot.launch.py` (saved map + Nav2).
+- `ackermann_description` contains URDF/Xacro, `model.launch.py`, RViz settings, and `config/robot.yaml` (the only place for robot dimensions).
+- `ackermann_kinematics`, `ackermann_odometry_cpp`, and `ackermann_mcu_bridge` are the C++ nodes used on the robot. `ackermann_mcu_bridge/firmware/ackermann_esp32s3/` is the ESP32-S3 Arduino sketch (also built by PlatformIO).
+- `ackermann_odometry` and `ackermann_navigation` hold SLAM and Nav2 configuration and launch files. `ackermann_kinematics_py` and `ackermann_msg` are legacy and unused.
+- `ackermann_data_logger` records rosbag sessions; `sllidar_ros2` is the vendored RPLIDAR driver.
+- `.devcontainer/` and `docker-compose.yml` (repository root) define the ROS development container.
 
 Keep new code, tests, and assets inside their owning package.
 
@@ -29,18 +30,19 @@ source install/setup.bash
 
 The ROS 2 development environment runs inside an existing Docker container on the current machine.
 
-- Use the existing container named `elegant_jennings`.
+- The Compose container is named `ros2_humble` (check with `docker ps -a --format '{{.Names}}'`).
 
 - Start an interactive Bash session in the container with:
 
   ```bash
-  docker exec -it elegant_jennings bash
+  docker exec -it ros2_humble bash
   ```
 
 ## Real Robot Visualization
 
 - The target is a physical Ackermann robot; Gazebo is no longer part of the development or run workflow. Do not start Gazebo or make robot visualization depend on a Gazebo world/plugin.
 - Use `ackermann_description/launch/model.launch.py` for a robot-only RViz view with `robot_state_publisher` and `joint_state_publisher`.
+- To watch the real robot from a laptop while the Pi runs a bringup launch, use `model.launch.py publish_joint_states:=false`. Otherwise the laptop's `joint_state_publisher` publishes extra `/joint_states` messages without wheel speeds; the Pi's odometry rejects each one and restarts its timing, so robot motion is lost. Set RViz's fixed frame to `map` when localization is running.
 - Keep the launch argument `map` available for future map integration. The default robot-only view does not load a map.
 - Use `base_footprint` as RViz's fixed frame when no localization/map TF is running.
 
