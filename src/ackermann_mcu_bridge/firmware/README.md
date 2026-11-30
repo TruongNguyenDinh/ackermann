@@ -115,6 +115,11 @@ once per second while connected. The Pi data link is `Serial1` with RX=GPIO10 an
 
 ## Control behavior and calibration
 
+- Servo signal is GPIO41 on LEDC channel 0. On esp32 core 2.x the motors'
+  `analogWrite()` uses channels 7 and 6, so the servo must not use those.
+- If the IMU fails 10 reads in a row (0.1 s), the firmware re-initializes it
+  once per second and keeps the earlier gyro calibration, so the car keeps
+  driving; only `/imu/data` pauses.
 - Telemetry is sent at 100 Hz. Pi wheel commands contain left/right wheel
   angular speed in rad/s; firmware linearly maps `±20 rad/s` to a conservative
   PWM limit of 800/1023. This is **open-loop** drive output, not measured wheel

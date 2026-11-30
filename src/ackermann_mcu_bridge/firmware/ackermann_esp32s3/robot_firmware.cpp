@@ -20,7 +20,11 @@ using namespace protocol_v1;
 
 HardwareSerial PiSerial(1);
 
-constexpr uint8_t kServoLedcChannel = 7;
+// Servo PWM channel for esp32 core 2.x (core 3.x picks a channel itself).
+// On core 2.x analogWrite() takes channels from 7 downward for the motors
+// (motor 1 = 7, motor 2 = 6, both on LEDC timer 3). Channel 0 uses timer 0,
+// so the servo never shares a channel or a timer with a motor.
+constexpr uint8_t kServoLedcChannel = 0;
 bool servoPwmReady = false;
 
 portMUX_TYPE encoderMux = portMUX_INITIALIZER_UNLOCKED;
@@ -60,6 +64,8 @@ bool imuReady = false;
 const char * imuStage = "not_initialized";
 uint32_t imuReadCount = 0;
 uint32_t imuReadErrorCount = 0;
+uint32_t imuConsecutiveErrors = 0;
+constexpr uint32_t kImuMaxConsecutiveErrors = 10;  // 10 samples = 0.1 s at 100 Hz.
 uint32_t gyroCalibrationRejectCount = 0;
 float lastRawGyroDps[3] = {};
 float filteredAccel[3] = {};
@@ -184,12 +190,19 @@ bool initImu()
   }
 
   logUsb("ICM-20948 online; direct register sampling; accel EMA enabled");
-  imuStage = "calibrating";
   imuReady = true;
-  gyroBiasReady = false;
+  imuConsecutiveErrors = 0;
+  accelFilterInitialized = false;
+  if (gyroBiasReady) {
+    // Reconnected after read errors: the old gyro bias is still valid, so do
+    // not stop the car to calibrate again.
+    imuStage = "reconnected";
+    logUsb("ICM-20948 reconnected; keeping previous gyro calibration");
+    return true;
+  }
+  imuStage = "calibrating";
   gyroBiasCount = 0;
   gyroBiasDps[0] = gyroBiasDps[1] = gyroBiasDps[2] = 0.0F;
-  accelFilterInitialized = false;
   logUsb("ICM-20948 online; calibrating gyro while stationary");
   return true;
 }
@@ -340,8 +353,15 @@ void readImu(float accel[3], float gyro[3], float mag[3], float & temperature,
   if (!readImuRegisters(kImuAccelOutputRegister, bytes, sizeof(bytes))) {
     ++imuReadErrorCount;
     imuStage = "i2c_read_failed";
+    // Many failures in a row (e.g. a loose cable): mark the IMU as lost so
+    // loop() runs initImu() again once per second.
+    if (++imuConsecutiveErrors >= kImuMaxConsecutiveErrors) {
+      imuReady = false;
+      imuStage = "lost_reconnecting";
+    }
     return;
   }
+  imuConsecutiveErrors = 0;
   ++imuReadCount;
   const int16_t rawAccel[3] = {
     readSignedBigEndian(&bytes[0]), readSignedBigEndian(&bytes[2]),
