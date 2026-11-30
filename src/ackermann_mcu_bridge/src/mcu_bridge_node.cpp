@@ -185,6 +185,8 @@ public:
     port_ = declare_parameter<std::string>("port", "/dev/ttyS0");
     baud_rate_ = declare_parameter<int>("baud_rate", 460800);
     counts_per_revolution_ = declare_parameter<double>("counts_per_revolution", 27000.0);
+    left_encoder_sign_ = declare_parameter<int>("left_encoder_sign", 1);
+    right_encoder_sign_ = declare_parameter<int>("right_encoder_sign", -1);
     max_sample_gap_ = declare_parameter<double>("max_sample_gap", 0.5);
     wheelbase_ = declare_parameter<double>("wheelbase", 0.3187);
     front_track_ = declare_parameter<double>("front_track", 0.3118);
@@ -193,7 +195,9 @@ public:
     max_wheel_velocity_ = declare_parameter<double>("max_wheel_velocity", 20.0);
     command_timeout_ = declare_parameter<double>("command_timeout", 0.3);
     mcu_watchdog_ms_ = declare_parameter<int>("mcu_watchdog_ms", 200);
-    if (port_.empty() || counts_per_revolution_ <= 0.0 ||
+    if (port_.empty() || (left_encoder_sign_ != 1 && left_encoder_sign_ != -1) ||
+      (right_encoder_sign_ != 1 && right_encoder_sign_ != -1) ||
+      counts_per_revolution_ <= 0.0 ||
       !std::isfinite(counts_per_revolution_) || max_sample_gap_ <= 0.0 ||
       !std::isfinite(max_sample_gap_) || !std::isfinite(wheelbase_) ||
       wheelbase_ <= 0.0 || !std::isfinite(front_track_) || front_track_ <= 0.0 ||
@@ -231,8 +235,10 @@ public:
     command_timer_ = create_wall_timer(
       std::chrono::milliseconds(50), std::bind(&McuBridge::send_command, this));
     RCLCPP_INFO(
-      get_logger(), "USB MCU bridge: %s at %d baud, %.0f counts/revolution",
-      port_.c_str(), baud_rate_, counts_per_revolution_);
+      get_logger(),
+      "MCU bridge: %s at %d baud, %.0f counts/revolution; encoder signs L=%+d R=%+d",
+      port_.c_str(), baud_rate_, counts_per_revolution_,
+      left_encoder_sign_, right_encoder_sign_);
   }
 
   ~McuBridge() override
@@ -515,9 +521,13 @@ private:
 
     double left_velocity = 0.0;
     double right_velocity = 0.0;
+    const double normalized_left_count =
+      static_cast<double>(sample.left_count) * left_encoder_sign_;
+    const double normalized_right_count =
+      static_cast<double>(sample.right_count) * right_encoder_sign_;
     if (!have_origin_) {
-      left_origin_ = sample.left_count;
-      right_origin_ = sample.right_count;
+      left_origin_ = normalized_left_count;
+      right_origin_ = normalized_right_count;
       have_origin_ = true;
     }
     if (have_previous_) {
@@ -525,11 +535,9 @@ private:
       if (dt <= max_sample_gap_) {
         const double factor = kTwoPi / counts_per_revolution_;
         const double left_delta =
-          (static_cast<double>(sample.left_count) - static_cast<double>(last_left_count_)) *
-          factor;
+          (normalized_left_count - last_left_count_) * factor;
         const double right_delta =
-          (static_cast<double>(sample.right_count) - static_cast<double>(last_right_count_)) *
-          factor;
+          (normalized_right_count - last_right_count_) * factor;
         left_velocity = left_delta / dt;
         right_velocity = right_delta / dt;
         front_wheel_position_ += 0.5 * (left_delta + right_delta);
@@ -540,8 +548,8 @@ private:
     }
     last_time_us_ = sample.time_us;
     last_sequence_ = sample.sequence;
-    last_left_count_ = sample.left_count;
-    last_right_count_ = sample.right_count;
+    last_left_count_ = normalized_left_count;
+    last_right_count_ = normalized_right_count;
     have_previous_ = true;
 
     sensor_msgs::msg::JointState joints;
@@ -552,8 +560,8 @@ private:
       "front_left_wheel_joint", "front_right_wheel_joint"};
     const double factor = kTwoPi / counts_per_revolution_;
     joints.position = {
-      (static_cast<double>(sample.left_count) - static_cast<double>(left_origin_)) * factor,
-      (static_cast<double>(sample.right_count) - static_cast<double>(right_origin_)) * factor,
+      (normalized_left_count - left_origin_) * factor,
+      (normalized_right_count - right_origin_) * factor,
       steering_left_, steering_right_, front_wheel_position_, front_wheel_position_};
     joints.velocity = {left_velocity, right_velocity, 0.0, 0.0,
       0.5 * (left_velocity + right_velocity), 0.5 * (left_velocity + right_velocity)};
@@ -595,6 +603,8 @@ private:
   std::string port_;
   int baud_rate_{460800};
   double counts_per_revolution_{27000.0};
+  int left_encoder_sign_{1};
+  int right_encoder_sign_{-1};
   double max_sample_gap_{0.5};
   double wheelbase_{0.3187};
   double front_track_{0.3118};
@@ -626,10 +636,10 @@ private:
   uint32_t last_sequence_{0};
   uint64_t last_time_us_{0};
   uint64_t anchor_mcu_us_{0};
-  int64_t last_left_count_{0};
-  int64_t last_right_count_{0};
-  int64_t left_origin_{0};
-  int64_t right_origin_{0};
+  double last_left_count_{0.0};
+  double last_right_count_{0.0};
+  double left_origin_{0.0};
+  double right_origin_{0.0};
   rclcpp::Time anchor_ros_{0, 0, RCL_ROS_TIME};
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr command_timer_;

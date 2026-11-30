@@ -4,6 +4,7 @@ from ament_index_python.packages import get_package_share_directory
 
 from launch import LaunchDescription
 from launch.actions import IncludeLaunchDescription, TimerAction, DeclareLaunchArgument
+from launch.conditions import LaunchConfigurationEquals, LaunchConfigurationNotEquals
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -53,6 +54,7 @@ def generate_launch_description():
         output='screen',
     )
 
+    # An empty slam_map_file keeps map_file_name from slam_params_file.
     slam_node = Node(
         package='slam_toolbox',
         executable=slam_executable,
@@ -61,7 +63,23 @@ def generate_launch_description():
         parameters=[slam_params_file],
         remappings=[
             ('scan', '/scan')
-        ]
+        ],
+        condition=LaunchConfigurationEquals('slam_map_file', ''),
+    )
+
+    slam_node_with_map = Node(
+        package='slam_toolbox',
+        executable=slam_executable,
+        name='slam_toolbox',
+        output='screen',
+        parameters=[
+            slam_params_file,
+            {'map_file_name': LaunchConfiguration('slam_map_file')},
+        ],
+        remappings=[
+            ('scan', '/scan')
+        ],
+        condition=LaunchConfigurationNotEquals('slam_map_file', ''),
     )
 
     # =========================================================
@@ -89,7 +107,8 @@ def generate_launch_description():
     start_slam = TimerAction(
         period=6.0,
         actions=[
-            slam_node
+            slam_node,
+            slam_node_with_map,
         ]
     )
 
@@ -111,6 +130,13 @@ def generate_launch_description():
             'wheelbase',
             default_value='0.3187',
             description='Wheelbase in meters, passed to the robot Xacro',
+        ),
+        DeclareLaunchArgument(
+            'slam_map_file',
+            default_value='',
+            description=(
+                'Serialized slam_toolbox map path without extension; '
+                'empty uses map_file_name from slam_params_file')
         ),
 
         start_description,

@@ -86,6 +86,8 @@ với map đã serialize tại `/home/rosdev/ros2_ws/src/maps/my_map`, kinematic
 Nav2. `slam_toolbox` cung cấp `/map` và `map -> odom`; không khởi chạy
 `map_server` riêng để tránh hai nguồn map. `params_file` và `wheelbase` là
 tham số launch có thể truyền khi cần, ví dụ `wheelbase:=0.3187`.
+Nếu map nằm ở chỗ khác, truyền `slam_map_file:=/đường/dẫn/my_map` (không có
+đuôi file); để trống thì dùng `map_file_name` trong `ackermann_navigation/config/slam.yaml`.
 
 ## Phần cứng cần có
 

@@ -17,7 +17,11 @@ def generate_launch_description():
     frame_id = LaunchConfiguration('frame_id', default='laser')
     inverted = LaunchConfiguration('inverted', default='false')
     angle_compensate = LaunchConfiguration('angle_compensate', default='true')
-    scan_mode = LaunchConfiguration('scan_mode', default='Sensitivity')
+    # Let the SDK choose the A1's typical mode unless an override is supplied.
+    scan_mode = LaunchConfiguration('scan_mode', default='')
+    startup_retries = LaunchConfiguration('startup_retries', default='3')
+    startup_retry_delay_ms = LaunchConfiguration('startup_retry_delay_ms', default='1000')
+    device_info_timeout_ms = LaunchConfiguration('device_info_timeout_ms', default='5000')
     
     return LaunchDescription([
 
@@ -54,6 +58,18 @@ def generate_launch_description():
             'scan_mode',
             default_value=scan_mode,
             description='Specifying scan mode of lidar'),
+        DeclareLaunchArgument(
+            'startup_retries',
+            default_value=startup_retries,
+            description='Number of bounded startup attempts'),
+        DeclareLaunchArgument(
+            'startup_retry_delay_ms',
+            default_value=startup_retry_delay_ms,
+            description='Delay between lidar startup attempts in milliseconds'),
+        DeclareLaunchArgument(
+            'device_info_timeout_ms',
+            default_value=device_info_timeout_ms,
+            description='Timeout for the initial lidar device-info request in milliseconds'),
 
 
         Node(
@@ -65,7 +81,13 @@ def generate_launch_description():
                          'serial_baudrate': serial_baudrate, 
                          'frame_id': frame_id,
                          'inverted': inverted, 
-                         'angle_compensate': angle_compensate}],
+                         'angle_compensate': angle_compensate,
+                         'scan_mode': scan_mode,
+                         'startup_retries': startup_retries,
+                         'startup_retry_delay_ms': startup_retry_delay_ms,
+                         'device_info_timeout_ms': device_info_timeout_ms}],
+            respawn=True,
+            respawn_delay=2.0,
             output='screen'),
     ])
 

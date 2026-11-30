@@ -329,7 +329,7 @@ namespace sl {
     public:
         enum
         {
-            DEFAULT_TIMEOUT = 2000
+            DEFAULT_TIMEOUT = 5000
         };
 
     public:

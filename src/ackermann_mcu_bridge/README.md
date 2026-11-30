@@ -30,6 +30,16 @@ count/vòng trên **cả hai bánh**. Pi tính vận tốc từ `Δcount/Δt`; E
 cần gửi vận tốc, vị trí `x,y`, yaw hay góc lái đo được. Servo S20F không có
 phản hồi góc nên không thể tạo ra giá trị góc lái thực từ các trường này.
 
+### Hiệu chỉnh chiều đếm encoder
+
+MCU bridge chuẩn hóa dấu count trước khi tạo `/joint_states`. Hai vận tốc bánh
+phải cùng dương khi đẩy xe thẳng về phía trước; nếu một encoder đếm ngược,
+đặt dấu riêng bánh đó thành `-1`. Launch hiện mặc định `left_encoder_sign=1`
+và `right_encoder_sign=-1` theo giả định bánh phải đang đảo chiều. Nếu phép
+đo thực tế cho thấy bánh trái là bánh đếm ngược, chạy với
+`left_encoder_sign:=-1 right_encoder_sign:=1`. Giá trị hợp lệ chỉ là `1` hoặc
+`-1`.
+
 ### Lọc IMU ở ESP32
 
 1. Khi xe đứng yên, lấy nhiều mẫu gyro để ước lượng bias từng trục; trừ bias

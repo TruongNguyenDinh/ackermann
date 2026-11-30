@@ -62,6 +62,7 @@ def generate_launch_description():
             'slam_params_file': localization_config,
             'slam_executable': 'localization_slam_toolbox_node',
             'wheelbase': wheelbase,
+            'slam_map_file': LaunchConfiguration('slam_map_file'),
         }.items()
     )
 
@@ -105,6 +106,13 @@ def generate_launch_description():
             'wheelbase',
             default_value='0.3187',
             description='Wheelbase in meters, shared by URDF and kinematics',
+        ),
+        DeclareLaunchArgument(
+            'slam_map_file',
+            default_value='',
+            description=(
+                'Serialized slam_toolbox map path without extension; '
+                'empty uses map_file_name from config/slam.yaml')
         ),
         start_sim_slam,
         kinematic_node,

@@ -5,7 +5,7 @@
 // ESP32-S3-N16R8 GPIO wiring supplied for this robot.
 namespace robot_config
 {
-constexpr int kServoPin = 14;
+constexpr int kServoPin = 41;
 constexpr int kMotor2DirPin = 7;
 constexpr int kMotor2PwmPin = 6;
 constexpr int kMotor1DirPin = 5;
@@ -19,13 +19,15 @@ constexpr int kRightEncoderB = 15;
 constexpr int kImuSclPin = 9;
 constexpr int kImuSdaPin = 8;
 constexpr int kImuNcsPin = 1;
-constexpr uint8_t kImuAd0 = 0;  // AD0 is wired to GND: I2C address 0x68.
+// AD0 pin level: 0=GND -> I2C address 0x68; 1=HIGH -> 0x69.
+constexpr uint8_t kImuAd0 = 0;
 
 constexpr int kPiUartRxPin = 10;  // ESP32 RX <- Pi GPIO14 / TXD.
 constexpr int kPiUartTxPin = 11;  // ESP32 TX -> Pi GPIO15 / RXD.
 
 constexpr uint32_t kUartBaud = 460800;
 constexpr uint32_t kImuI2cHz = 400000;
+constexpr float kImuAccelFilterAlpha = 0.20F;  // EMA at 100 Hz; lower is smoother.
 constexpr uint32_t kSamplePeriodUs = 10000;  // 100 Hz telemetry.
 constexpr uint32_t kControlPeriodUs = 10000;  // Motor command update at 100 Hz.
 
@@ -33,6 +35,11 @@ constexpr uint32_t kMotorPwmHz = 20000;
 constexpr uint8_t kMotorPwmResolutionBits = 10;
 constexpr uint16_t kMotorPwmMax = (1U << kMotorPwmResolutionBits) - 1U;
 constexpr uint16_t kMotorPwmLimit = 800;  // Conservative initial output limit.
+// Lowest duty sent for a moving command (|target| above the deadband). Default 0
+// keeps the original linear mapping. Measure on blocks: raise USB test speed
+// until the wheels just turn, then set this slightly below that duty.
+constexpr uint16_t kMotorPwmMin = 0;
+static_assert(kMotorPwmMin < kMotorPwmLimit, "kMotorPwmMin must be below kMotorPwmLimit");
 constexpr float kMaxWheelSpeedRadS = 20.0F;  // Matches the Pi bridge clamp.
 constexpr float kWheelDeadbandRadS = 0.05F;
 

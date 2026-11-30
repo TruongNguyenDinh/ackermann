@@ -39,6 +39,9 @@
 #include "math.h"
 
 #include <signal.h>
+#include <algorithm>
+#include <thread>
+#include <chrono>
 
 #ifndef _countof
 #define _countof(_Array) (int)(sizeof(_Array) / sizeof(_Array[0]))
@@ -78,6 +81,9 @@ class SLlidarNode : public rclcpp::Node
         this->declare_parameter<bool>("angle_compensate", false);
         this->declare_parameter<std::string>("scan_mode",std::string());
         this->declare_parameter<float>("scan_frequency",10);
+        this->declare_parameter<int>("startup_retries", 3);
+        this->declare_parameter<int>("startup_retry_delay_ms", 1000);
+        this->declare_parameter<int>("device_info_timeout_ms", 5000);
         
         this->get_parameter_or<std::string>("channel_type", channel_type, "serial");
         this->get_parameter_or<std::string>("tcp_ip", tcp_ip, "192.168.0.7"); 
@@ -94,14 +100,20 @@ class SLlidarNode : public rclcpp::Node
             this->get_parameter_or<float>("scan_frequency", scan_frequency, 20.0);
         else
             this->get_parameter_or<float>("scan_frequency", scan_frequency, 10.0);
+        this->get_parameter_or<int>("startup_retries", startup_retries, 3);
+        this->get_parameter_or<int>("startup_retry_delay_ms", startup_retry_delay_ms, 1000);
+        this->get_parameter_or<int>("device_info_timeout_ms", device_info_timeout_ms, 5000);
+        startup_retries = std::max(1, std::min(startup_retries, 5));
+        startup_retry_delay_ms = std::max(100, startup_retry_delay_ms);
+        device_info_timeout_ms = std::max(2000, device_info_timeout_ms);
     }
 
-    bool getSLLIDARDeviceInfo(ILidarDriver * drv)
+    bool getSLLIDARDeviceInfo(ILidarDriver * drv, int timeout_ms)
     {
         sl_result     op_result;
         sl_lidar_response_device_info_t devinfo;
 
-        op_result = drv->getDeviceInfo(devinfo);
+        op_result = drv->getDeviceInfo(devinfo, static_cast<sl_u32>(timeout_ms));
         if (SL_IS_FAIL(op_result)) {
             if (op_result == SL_RESULT_OPERATION_TIMEOUT) {
                 RCLCPP_ERROR(this->get_logger(),"Error, operation time out. SL_RESULT_OPERATION_TIMEOUT! ");
@@ -264,39 +276,123 @@ public:
     
         sl_result     op_result;
 
-        // create the driver instance
-        drv = *createLidarDriver();
-        IChannel* _channel;
-        if(channel_type == "tcp"){
-            _channel = *createTcpChannel(tcp_ip, tcp_port);
-        }
-        else if(channel_type == "udp"){
-            _channel = *createUdpChannel(udp_ip, udp_port);
-        }
-        else{
-            _channel = *createSerialPortChannel(serial_port, serial_baudrate);
-        }
-        if (SL_IS_FAIL((drv)->connect(_channel))) {
-            if(channel_type == "tcp"){
-                RCLCPP_ERROR(this->get_logger(),"Error, cannot connect to the ip addr  %s with the tcp port %s.",tcp_ip.c_str(),std::to_string(tcp_port).c_str());
+        IChannel* _channel = nullptr;
+        LidarScanMode current_scan_mode;
+        bool scan_started = false;
+        for (int attempt = 1; attempt <= startup_retries && rclcpp::ok(); ++attempt) {
+            if (attempt > 1) {
+                RCLCPP_WARN(this->get_logger(), "Retrying lidar startup (%d/%d) after %d ms", attempt, startup_retries, startup_retry_delay_ms);
+                std::this_thread::sleep_for(std::chrono::milliseconds(startup_retry_delay_ms));
             }
-            else if(channel_type == "udp"){
-                RCLCPP_ERROR(this->get_logger(),"Error, cannot connect to the ip addr  %s with the udp port %s.",udp_ip.c_str(),std::to_string(udp_port).c_str());
+
+            auto driver_result = createLidarDriver();
+            if (!driver_result) {
+                RCLCPP_ERROR(this->get_logger(), "Could not create lidar driver");
+                break;
             }
-            else{
-                RCLCPP_ERROR(this->get_logger(),"Error, cannot bind to the specified serial port %s.",serial_port.c_str());            
+            drv = *driver_result;
+
+            if (channel_type == "tcp") {
+                auto channel_result = createTcpChannel(tcp_ip, tcp_port);
+                if (!channel_result) {
+                    RCLCPP_WARN(this->get_logger(), "Could not create TCP channel on attempt %d/%d", attempt, startup_retries);
+                    delete drv;
+                    drv = nullptr;
+                    continue;
+                }
+                _channel = *channel_result;
+            } else if (channel_type == "udp") {
+                auto channel_result = createUdpChannel(udp_ip, udp_port);
+                if (!channel_result) {
+                    RCLCPP_WARN(this->get_logger(), "Could not create UDP channel on attempt %d/%d", attempt, startup_retries);
+                    delete drv;
+                    drv = nullptr;
+                    continue;
+                }
+                _channel = *channel_result;
+            } else {
+                auto channel_result = createSerialPortChannel(serial_port, serial_baudrate);
+                if (!channel_result) {
+                    RCLCPP_WARN(this->get_logger(), "Could not create serial channel on attempt %d/%d", attempt, startup_retries);
+                    delete drv;
+                    drv = nullptr;
+                    continue;
+                }
+                _channel = *channel_result;
             }
+
+            op_result = drv->connect(_channel);
+            if (SL_IS_FAIL(op_result)) {
+                RCLCPP_WARN(this->get_logger(), "Lidar connection attempt %d/%d failed: %08x", attempt, startup_retries, op_result);
+                drv->disconnect();
+                delete drv;
+                delete _channel;
+                drv = nullptr;
+                _channel = nullptr;
+                continue;
+            }
+
+            if (!getSLLIDARDeviceInfo(drv, device_info_timeout_ms)) {
+                RCLCPP_WARN(this->get_logger(), "Device-info handshake failed on attempt %d/%d", attempt, startup_retries);
+                drv->disconnect();
+                delete drv;
+                delete _channel;
+                drv = nullptr;
+                _channel = nullptr;
+                continue;
+            }
+
+            if (!checkSLLIDARHealth(drv)) {
+                RCLCPP_WARN(this->get_logger(), "Health check failed on attempt %d/%d", attempt, startup_retries);
+                drv->disconnect();
+                delete drv;
+                delete _channel;
+                drv = nullptr;
+                _channel = nullptr;
+                continue;
+            }
+
+            drv->setMotorSpeed();
+            if (scan_mode.empty()) {
+                op_result = drv->startScan(false, true, 0, &current_scan_mode);
+            } else {
+                std::vector<LidarScanMode> allSupportedScanModes;
+                op_result = drv->getAllSupportedScanModes(allSupportedScanModes);
+                if (SL_IS_OK(op_result)) {
+                    sl_u16 selectedScanMode = sl_u16(-1);
+                    for (const auto& mode : allSupportedScanModes) {
+                        if (mode.scan_mode == scan_mode) {
+                            selectedScanMode = mode.id;
+                            break;
+                        }
+                    }
+                    if (selectedScanMode == sl_u16(-1)) {
+                        RCLCPP_ERROR(this->get_logger(), "scan mode `%s' is not supported by lidar", scan_mode.c_str());
+                        for (const auto& mode : allSupportedScanModes) {
+                            RCLCPP_ERROR(this->get_logger(), "\t%s: max_distance: %.1f m, Point number: %.1fK", mode.scan_mode,
+                                    mode.max_distance, (1000 / mode.us_per_sample));
+                        }
+                        op_result = SL_RESULT_OPERATION_FAIL;
+                    } else {
+                        op_result = drv->startScanExpress(false, selectedScanMode, 0, &current_scan_mode);
+                    }
+                }
+            }
+
+            if (SL_IS_OK(op_result)) {
+                scan_started = true;
+                break;
+            }
+            RCLCPP_WARN(this->get_logger(), "Lidar scan startup failed on attempt %d/%d: %08x", attempt, startup_retries, op_result);
+            drv->disconnect();
             delete drv;
-            return -1;
-        }
-        
-        // get sllidar device info
-        if (!getSLLIDARDeviceInfo(drv)) {
-            return -1;
+            delete _channel;
+            drv = nullptr;
+            _channel = nullptr;
         }
 
-        // check health...
-        if (!checkSLLIDARHealth(drv)) {
+        if (!scan_started) {
+            RCLCPP_ERROR(this->get_logger(), "Lidar startup failed after %d attempts; check USB power, cable, serial port and baud rate", startup_retries);
             return -1;
         }
 
@@ -304,37 +400,6 @@ public:
                                 std::bind(&SLlidarNode::stop_motor,this,std::placeholders::_1,std::placeholders::_2));
         start_motor_service = this->create_service<std_srvs::srv::Empty>("start_motor", 
                                 std::bind(&SLlidarNode::start_motor,this,std::placeholders::_1,std::placeholders::_2));
-
-        drv->setMotorSpeed();
-
-        LidarScanMode current_scan_mode;
-        if (scan_mode.empty()) {
-            op_result = drv->startScan(false /* not force scan */, true /* use typical scan mode */, 0, &current_scan_mode);
-        } else {
-            std::vector<LidarScanMode> allSupportedScanModes;
-            op_result = drv->getAllSupportedScanModes(allSupportedScanModes);
-
-            if (SL_IS_OK(op_result)) {
-                sl_u16 selectedScanMode = sl_u16(-1);
-                for (std::vector<LidarScanMode>::iterator iter = allSupportedScanModes.begin(); iter != allSupportedScanModes.end(); iter++) {
-                    if (iter->scan_mode == scan_mode) {
-                        selectedScanMode = iter->id;
-                        break;
-                    }
-                }
-
-                if (selectedScanMode == sl_u16(-1)) {
-                    RCLCPP_ERROR(this->get_logger(),"scan mode `%s' is not supported by lidar, supported modes:", scan_mode.c_str());
-                    for (std::vector<LidarScanMode>::iterator iter = allSupportedScanModes.begin(); iter != allSupportedScanModes.end(); iter++) {
-                        RCLCPP_ERROR(this->get_logger(),"\t%s: max_distance: %.1f m, Point number: %.1fK",  iter->scan_mode,
-                                iter->max_distance, (1000/iter->us_per_sample));
-                    }
-                    op_result = SL_RESULT_OPERATION_FAIL;
-                } else {
-                    op_result = drv->startScanExpress(false /* not force scan */, selectedScanMode, 0, &current_scan_mode);
-                }
-            }
-        }
 
         if(SL_IS_OK(op_result))
         {
@@ -436,6 +501,9 @@ public:
         drv->setMotorSpeed(0);
         drv->stop();
         RCLCPP_INFO(this->get_logger(),"Stop motor");
+        drv->disconnect();
+        delete drv;
+        delete _channel;
 
         return 0;
     }
@@ -453,6 +521,9 @@ public:
     int tcp_port = 20108;
     int udp_port = 8089;
     int serial_baudrate = 115200;
+    int startup_retries = 3;
+    int startup_retry_delay_ms = 1000;
+    int device_info_timeout_ms = 5000;
     std::string frame_id;
     bool inverted = false;
     bool angle_compensate = true;
@@ -461,7 +532,7 @@ public:
     std::string scan_mode;
     float scan_frequency;
 
-    ILidarDriver * drv;    
+    ILidarDriver * drv = nullptr;
 };
 
 void ExitHandler(int sig)

@@ -1,6 +1,5 @@
 #include <Arduino.h>
 #include <esp_arduino_version.h>
-#include <ICM_20948.h>
 #include <Wire.h>
 #include <driver/gpio.h>
 #include <esp_timer.h>
@@ -20,9 +19,9 @@ namespace
 using namespace protocol_v1;
 
 HardwareSerial PiSerial(1);
-ICM_20948_I2C imu;
 
 constexpr uint8_t kServoLedcChannel = 7;
+bool servoPwmReady = false;
 
 portMUX_TYPE encoderMux = portMUX_INITIALIZER_UNLOCKED;
 volatile int64_t leftEncoderCount = 0;
@@ -55,7 +54,16 @@ uint32_t lastSampleAtUs = 0;
 uint32_t lastControlAtUs = 0;
 uint32_t lastUsbStatusAtMs = 0;
 uint32_t lastImuRetryAtMs = 0;
+static_assert(kImuAd0 == 0 || kImuAd0 == 1,
+              "kImuAd0 is the AD0 pin level (0 or 1), not address 0x68/0x69");
 bool imuReady = false;
+const char * imuStage = "not_initialized";
+uint32_t imuReadCount = 0;
+uint32_t imuReadErrorCount = 0;
+uint32_t gyroCalibrationRejectCount = 0;
+float lastRawGyroDps[3] = {};
+float filteredAccel[3] = {};
+bool accelFilterInitialized = false;
 bool gyroBiasReady = false;
 uint16_t gyroBiasCount = 0;
 float gyroBiasDps[3] = {0.0F, 0.0F, 0.0F};
@@ -78,6 +86,9 @@ void logUsb(const char * message)
 
 void writeSteeringPulse(int pulseUs)
 {
+  if (!servoPwmReady) {
+    return;
+  }
   const int limitedPulse = constrain(pulseUs, kServoPulseRightUs, kServoPulseLeftUs);
   const uint32_t duty = static_cast<uint32_t>(limitedPulse) * 65535U / 20000U;
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
@@ -93,30 +104,106 @@ void stopMotors()
   analogWrite(kMotor2PwmPin, 0);
 }
 
-bool initImu()
+constexpr uint8_t kImuRegisterBankSelect = 0x7F;
+constexpr uint8_t kImuWhoAmIRegister = 0x00;
+constexpr uint8_t kImuPowerManagement1Register = 0x06;
+constexpr uint8_t kImuPowerManagement2Register = 0x07;
+constexpr uint8_t kImuAccelOutputRegister = 0x2D;
+constexpr uint8_t kImuWhoAmIValue = 0xEA;
+constexpr size_t kImuSampleBytes = 14;  // accel XYZ, gyro XYZ, temperature.
+constexpr uint8_t kImuAddress = kImuAd0 ? 0x69 : 0x68;
+
+bool writeImuRegister(uint8_t reg, uint8_t value)
 {
-  // In I2C mode nCS must remain high; AD0 is grounded (address 0x68).
-  digitalWrite(kImuNcsPin, HIGH);
-  Wire.begin(kImuSdaPin, kImuSclPin, kImuI2cHz);
-  imu.begin(Wire, kImuAd0);
-  if (imu.status != ICM_20948_Stat_Ok) {
+  Wire.beginTransmission(kImuAddress);
+  Wire.write(reg);
+  Wire.write(value);
+  return Wire.endTransmission() == 0;
+}
+
+bool readImuRegisters(uint8_t firstRegister, uint8_t * output, size_t length)
+{
+  Wire.beginTransmission(kImuAddress);
+  Wire.write(firstRegister);
+  if (Wire.endTransmission(false) != 0) {
     return false;
   }
+  const size_t received = Wire.requestFrom(kImuAddress, static_cast<uint8_t>(length));
+  if (received != length) {
+    while (Wire.available() > 0) { Wire.read(); }
+    return false;
+  }
+  for (size_t i = 0; i < length; ++i) {
+    if (Wire.available() <= 0) {
+      return false;
+    }
+    output[i] = static_cast<uint8_t>(Wire.read());
+  }
+  return true;
+}
+
+int16_t readSignedBigEndian(const uint8_t * bytes)
+{
+  const uint16_t value = (static_cast<uint16_t>(bytes[0]) << 8) | bytes[1];
+  return static_cast<int16_t>(value);
+}
+
+bool initImu()
+{
+  pinMode(kImuNcsPin, INPUT_PULLUP);
+  pinMode(kImuSdaPin, INPUT_PULLUP);
+  pinMode(kImuSclPin, INPUT_PULLUP);
+  Wire.begin(kImuSdaPin, kImuSclPin, kImuI2cHz);
+  Wire.setClock(kImuI2cHz);
+
+  uint8_t whoAmI = 0xFF;
+  if (!writeImuRegister(kImuRegisterBankSelect, 0x00) ||
+      !readImuRegisters(kImuWhoAmIRegister, &whoAmI, 1) ||
+      whoAmI != kImuWhoAmIValue) {
+    imuReady = false;
+    imuStage = "init_failed";
+    Serial.printf("IMU init failed: address=0x%02X; WHO_AM_I=0x%02X\n",
+      kImuAddress, whoAmI);
+    return false;
+  }
+
+  // Match the known-working direct-register test. The reset range is +/-2 g
+  // and +/-250 dps: 16384 LSB/g and 131 LSB/(degree/s).
+  if (!writeImuRegister(kImuPowerManagement1Register, 0x01)) {
+    imuReady = false;
+    imuStage = "init_failed";
+    Serial.println("IMU init failed: could not wake sensor");
+    return false;
+  }
+  delay(20);
+  if (!writeImuRegister(kImuPowerManagement2Register, 0x00)) {
+    imuReady = false;
+    imuStage = "init_failed";
+    Serial.println("IMU init failed: could not enable accel/gyro axes");
+    return false;
+  }
+
+  logUsb("ICM-20948 online; direct register sampling; accel EMA enabled");
+  imuStage = "calibrating";
   imuReady = true;
   gyroBiasReady = false;
   gyroBiasCount = 0;
   gyroBiasDps[0] = gyroBiasDps[1] = gyroBiasDps[2] = 0.0F;
+  accelFilterInitialized = false;
   logUsb("ICM-20948 online; calibrating gyro while stationary");
   return true;
 }
 
 void beginGyroCalibration()
 {
-  const float sample[3] = {imu.gyrX(), imu.gyrY(), imu.gyrZ()};
+  const float sample[3] = {
+    lastRawGyroDps[0], lastRawGyroDps[1], lastRawGyroDps[2]};
   if (!isfinite(sample[0]) || !isfinite(sample[1]) || !isfinite(sample[2]) ||
       fabsf(sample[0]) > kGyroCalibrationStationaryDps ||
       fabsf(sample[1]) > kGyroCalibrationStationaryDps ||
       fabsf(sample[2]) > kGyroCalibrationStationaryDps) {
+    ++gyroCalibrationRejectCount;
+    imuStage = "calibration_rejected";
     gyroBiasCount = 0;
     gyroBiasDps[0] = gyroBiasDps[1] = gyroBiasDps[2] = 0.0F;
     return;
@@ -146,7 +233,10 @@ void setMotor(int dirPin, int pwmPin, float targetRadS, int polarity)
   const bool forward = (limited * static_cast<float>(polarity)) >= 0.0F;
   digitalWrite(dirPin, forward ? HIGH : LOW);
   const float fraction = fabsf(limited) / kMaxWheelSpeedRadS;
-  const uint32_t duty = static_cast<uint32_t>(fraction * kMotorPwmLimit);
+  // Map any command above the deadband onto [kMotorPwmMin, kMotorPwmLimit] so
+  // low Nav2 speeds still overcome motor/gear friction.
+  const uint32_t duty = kMotorPwmMin + static_cast<uint32_t>(
+    fraction * static_cast<float>(kMotorPwmLimit - kMotorPwmMin));
   analogWrite(pwmPin, static_cast<uint16_t>(
     duty > kMotorPwmLimit ? kMotorPwmLimit : duty));
 }
@@ -243,34 +333,59 @@ void readImu(float accel[3], float gyro[3], float mag[3], float & temperature,
   temperature = 0.0F;
   valid = false;
   magValid = false;
-  if (!imuReady || !imu.dataReady()) {
+  if (!imuReady) {
+    return;  // Keep the failing initialization step in imuStage.
+  }
+  uint8_t bytes[kImuSampleBytes] = {};
+  if (!readImuRegisters(kImuAccelOutputRegister, bytes, sizeof(bytes))) {
+    ++imuReadErrorCount;
+    imuStage = "i2c_read_failed";
     return;
   }
+  ++imuReadCount;
+  const int16_t rawAccel[3] = {
+    readSignedBigEndian(&bytes[0]), readSignedBigEndian(&bytes[2]),
+    readSignedBigEndian(&bytes[4])};
+  const int16_t rawGyro[3] = {
+    readSignedBigEndian(&bytes[6]), readSignedBigEndian(&bytes[8]),
+    readSignedBigEndian(&bytes[10])};
+  for (size_t i = 0; i < 3; ++i) {
+    lastRawGyroDps[i] = static_cast<float>(rawGyro[i]) / 131.0F;
+  }
 
-  imu.getAGMT();
+  constexpr float kAccelRawToMetersPerSecondSquared = 9.80665F / 16384.0F;
+  constexpr float kDegreesToRadians = 0.017453292519943295F;
+  const float accelSample[3] = {
+    static_cast<float>(rawAccel[0]) * kAccelRawToMetersPerSecondSquared * kImuAccelSignX,
+    static_cast<float>(rawAccel[1]) * kAccelRawToMetersPerSecondSquared * kImuAccelSignY,
+    static_cast<float>(rawAccel[2]) * kAccelRawToMetersPerSecondSquared * kImuAccelSignZ};
+  if (!accelFilterInitialized) {
+    memcpy(filteredAccel, accelSample, sizeof(filteredAccel));
+    accelFilterInitialized = true;
+  } else {
+    for (size_t i = 0; i < 3; ++i) {
+      filteredAccel[i] += kImuAccelFilterAlpha * (accelSample[i] - filteredAccel[i]);
+    }
+  }
+
   if (!gyroBiasReady) {
+    imuStage = "calibrating";
     beginGyroCalibration();
     return;
   }
 
-  constexpr float kMgToMetersPerSecondSquared = 9.80665F / 1000.0F;
-  constexpr float kDegreesToRadians = 0.017453292519943295F;
-  accel[0] = imu.accX() * kMgToMetersPerSecondSquared * kImuAccelSignX;
-  accel[1] = imu.accY() * kMgToMetersPerSecondSquared * kImuAccelSignY;
-  accel[2] = imu.accZ() * kMgToMetersPerSecondSquared * kImuAccelSignZ;
-  gyro[0] = (imu.gyrX() - gyroBiasDps[0]) * kDegreesToRadians * kImuGyroSignX;
-  gyro[1] = (imu.gyrY() - gyroBiasDps[1]) * kDegreesToRadians * kImuGyroSignY;
-  gyro[2] = (imu.gyrZ() - gyroBiasDps[2]) * kDegreesToRadians * kImuGyroSignZ;
-  temperature = imu.temp();
+  memcpy(accel, filteredAccel, sizeof(filteredAccel));
+  gyro[0] = (lastRawGyroDps[0] - gyroBiasDps[0]) * kDegreesToRadians * kImuGyroSignX;
+  gyro[1] = (lastRawGyroDps[1] - gyroBiasDps[1]) * kDegreesToRadians * kImuGyroSignY;
+  gyro[2] = (lastRawGyroDps[2] - gyroBiasDps[2]) * kDegreesToRadians * kImuGyroSignZ;
+  const int16_t rawTemperature = readSignedBigEndian(&bytes[12]);
+  temperature = static_cast<float>(rawTemperature) / 333.87F + 21.0F;
   valid = isfinite(accel[0]) && isfinite(accel[1]) && isfinite(accel[2]) &&
           isfinite(gyro[0]) && isfinite(gyro[1]) && isfinite(gyro[2]) &&
           isfinite(temperature);
-  if (valid && kPublishMagnetometer) {
-    mag[0] = imu.magX();
-    mag[1] = imu.magY();
-    mag[2] = imu.magZ();
-    magValid = isfinite(mag[0]) && isfinite(mag[1]) && isfinite(mag[2]);
-  }
+  imuStage = valid ? "valid" : "nonfinite_sample";
+  // The tested I2C block covers accel, gyro and temperature only. Keep the
+  // magnetometer invalid until its separate auxiliary-I2C path is implemented.
 }
 
 // USB diagnostics use cached samples; reading USB does not consume IMU samples.
@@ -321,6 +436,13 @@ void reportUsbStatus()
   Serial.print(gyroBiasReady ? "calibrated" : "calibrating");
   Serial.print("; command=");
   Serial.println(haveCommand ? "received" : "waiting");
+  Serial.printf("IMU diag: stage=%s; reads=%lu; read_errors=%lu; "
+    "calibration=%u/%u; rejected=%lu; raw_gyro_dps=%.3f,%.3f,%.3f\n",
+    imuStage, static_cast<unsigned long>(imuReadCount),
+    static_cast<unsigned long>(imuReadErrorCount), static_cast<unsigned>(gyroBiasCount),
+    static_cast<unsigned>(kGyroCalibrationSamples),
+    static_cast<unsigned long>(gyroCalibrationRejectCount),
+    lastRawGyroDps[0], lastRawGyroDps[1], lastRawGyroDps[2]);
 }
 void stopUsbTest()
 {
@@ -475,22 +597,21 @@ void setup()
   Serial.printf("Arduino core %d.%d.%d; USB mode=%d CDC=%d\n",
     ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR, ESP_ARDUINO_VERSION_PATCH,
     ARDUINO_USB_MODE, ARDUINO_USB_CDC_ON_BOOT);
-  Serial.println("BOOT 2: configuring servo PWM GPIO14 at 50Hz");
+  Serial.println("BOOT 2: configuring servo PWM GPIO41 at 50Hz");
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
-  const bool servoPwmReady = ledcAttach(kServoPin, 50, 16);
+  servoPwmReady = ledcAttach(kServoPin, 50, 16);
 #else
-  const bool servoPwmReady = ledcSetup(kServoLedcChannel, 50, 16) > 0.0;
+  servoPwmReady = ledcSetup(kServoLedcChannel, 50, 16) > 0.0;
   if (servoPwmReady) { ledcAttachPin(kServoPin, kServoLedcChannel); }
 #endif
   Serial.printf("BOOT 2 result: servo PWM %s\n", servoPwmReady ? "ready" : "FAILED");
   if (!servoPwmReady) {
-    while (true) { stopMotors(); delay(1000); Serial.println("Servo PWM init failed"); }
+    Serial.println("WARNING: steering output unavailable; continuing UART and sensor startup");
   }
   writeSteeringPulse(kServoPulseCenterUs);
 
   Serial.println("BOOT 3: initializing encoder GPIOs");
-  pinMode(kImuNcsPin, OUTPUT);
-  digitalWrite(kImuNcsPin, HIGH);
+  pinMode(kImuNcsPin, INPUT_PULLUP);
   pinMode(kLeftEncoderA, INPUT_PULLUP);
   pinMode(kLeftEncoderB, INPUT_PULLUP);
   pinMode(kRightEncoderA, INPUT_PULLUP);

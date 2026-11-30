@@ -13,7 +13,7 @@ silkscreen before wiring.
 
 | Signal | ESP32-S3 GPIO |
 | --- | ---: |
-| Steering servo signal | 14 |
+| Steering servo signal | 41 |
 | Motor 1 direction / PWM | 5 / 4 |
 | Motor 2 direction / PWM | 7 / 6 |
 | Left encoder A / B | 18 / 17 |
@@ -25,14 +25,20 @@ silkscreen before wiring.
 Connect ESP32 GPIO10 (RX) to Pi GPIO14 (TXD), and GPIO11 (TX) to Pi GPIO15
 (RXD). Join the grounds. The standalone ASCII test sketch uses 115200 baud;
 the production binary bridge uses 460800 baud to match the ROS node. UART is 3.3 V logic; do not connect 5 V UART signals.
-AD0 is grounded, selecting I2C address `0x68`. Firmware holds nCS high for I2C
-mode. Do not connect the motor or servo supply to an ESP32 GPIO; connect the
+AD0 is grounded, selecting I2C address `0x68`. Firmware leaves nCS as an input
+with pull-up for I2C mode. Do not connect the motor or servo supply to an ESP32 GPIO; connect the
 driver/servo signal ground to the MCU ground.
 
 The encoder ISR counts both transitions on channel A (X2); channel B determines
 direction. The configured scale is 27,000 counts per wheel revolution. Verify
 that both counts increase when the robot is pushed forward; change
 `kLeftEncoderSign` or `kRightEncoderSign` in `include/robot_config.h` if needed.
+
+Motor output is open loop: duty is proportional to the commanded wheel speed
+(20 rad/s = `kMotorPwmLimit`). Nav2's 0.26 m/s limit is only about 16% duty,
+which may not overcome friction. With the wheels off the ground, raise the USB
+test speed (`v,0`) until the wheels just start turning, then set `kMotorPwmMin`
+(default `0`) slightly below that duty in **both** `robot_config.h` copies.
 
 ## Nạp bằng Arduino IDE
 
@@ -47,7 +53,7 @@ hãy dùng các file trong thư mục sketch. Hai bản không tự đồng bộ
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`.
 2. Boards Manager: dùng **esp32 by Espressif Systems 2.0.17** hoặc
    **3.3.11**. Mã PWM tự chọn API theo phiên bản core.
-3. Library Manager: cài **SparkFun 9DoF IMU Breakout - ICM 20948 - Arduino Library 1.2.13**. Servo dùng LEDC trực tiếp, không cần thư viện servo.
+3. Không cần cài thư viện IMU hoặc servo riêng. Firmware đọc thanh ghi ICM-20948 bằng `Wire` và phát xung servo bằng LEDC.
    Nhánh core 2 đã build bằng PlatformIO; core 3 đã Verify bằng Arduino CLI 3.3.11.
 4. Trong Tools, chọn:
 
@@ -189,3 +195,28 @@ vận tốc được giữ bằng encoder. Hai bánh được tính theo Ackerma
 wheelbase 0.3187 m, track 0.3118 m, bán kính 0.063 m. Khi vượt giới hạn
 20 rad/s, cả hai được giảm cùng tỷ lệ để giữ tỷ lệ tốc độ hai bánh.
 Dùng thử nhỏ trước; cần hiệu chuẩn motor/đóng vòng tốc độ để đạt đúng m/s.
+
+## IMU: đọc trực tiếp và lọc
+
+Firmware Arduino IDE và PlatformIO đều đọc block thanh ghi ICM-20948 trực tiếp,
+giống cách test I2C đã xác nhận: bắt đầu ở `ACCEL_XOUT_H` (`0x2D`), lấy accel
+XYZ, gyro XYZ và nhiệt độ trong một lần đọc. Không còn phụ thuộc vào
+`dataReady()` của thư viện để đặt `imu_valid`; mỗi lần đọc đủ dữ liệu và gyro đã
+hiệu chuẩn thì gói tin đánh dấu IMU hợp lệ. Gói thiếu/lỗi I2C tăng `read_errors`
+và được đánh dấu không hợp lệ.
+
+Thang đo mặc định sau reset là ±2 g (`16384 LSB/g`) và ±250 độ/giây
+(`131 LSB/(độ/giây)`). Nếu thay đổi thanh ghi cấu hình dải đo, phải cập nhật
+các hệ số tương ứng trong firmware. Nhiệt độ dùng `raw / 333.87 + 21 °C`.
+Magnetometer vẫn không hợp lệ vì chưa được đọc qua bus phụ.
+
+Gia tốc qua bộ lọc thông thấp EMA, cấu hình bằng `kImuAccelFilterAlpha`.
+Giá trị mặc định `0.20` ở telemetry 100 Hz làm giảm nhiễu nhanh; giảm alpha
+để lọc mạnh hơn nhưng sẽ tăng độ trễ. Bộ lọc không loại bỏ trọng lực: khi xe
+đứng yên, tổng vector gia tốc vẫn xấp xỉ `9.81 m/s²`, theo hướng đặt cảm biến.
+Đây là bộ lọc tín hiệu, chưa phải bộ lọc tách gia tốc chuyển động khỏi trọng lực.
+
+Bản firmware in `IMU diag:` qua USB Serial 115200 mỗi giây, hoặc khi nhập
+`status`. `reads` đếm block đọc đủ; `read_errors` đếm lỗi I2C; `calibration`
+hiển thị tiến trình lấy 200 mẫu gyro khi xe đứng yên. UART nhị phân GPIO10/11
+vẫn chạy độc lập ở 460800 baud.

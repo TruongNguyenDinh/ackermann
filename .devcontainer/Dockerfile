@@ -43,15 +43,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # =========================================================
-# GAZEBO
+# TELEOP FOR PHYSICAL ROBOT
 # =========================================================
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        gazebo \
-        ros-humble-gazebo-ros-pkgs \
-        ros-humble-gazebo-plugins \
-        ros-humble-gazebo-ros2-control \
+        ros-humble-teleop-twist-keyboard \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

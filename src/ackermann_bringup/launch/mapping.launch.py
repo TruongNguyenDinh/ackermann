@@ -27,6 +27,12 @@ def generate_launch_description():
             description='Measured front-to-rear axle spacing in meters'),
         DeclareLaunchArgument('mcu_port', default_value='/dev/ttyS0'),
         DeclareLaunchArgument('mcu_baud', default_value='460800'),
+        DeclareLaunchArgument(
+            'left_encoder_sign', default_value='1',
+            description='Set to -1 if the left encoder count decreases while driving forward'),
+        DeclareLaunchArgument(
+            'right_encoder_sign', default_value='-1',
+            description='Set to -1 if the right encoder count decreases while driving forward'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
         Node(
             package='ackermann_mcu_bridge', executable='mcu_bridge',
@@ -35,6 +41,10 @@ def generate_launch_description():
                 'port': LaunchConfiguration('mcu_port'),
                 'baud_rate': ParameterValue(
                     LaunchConfiguration('mcu_baud'), value_type=int),
+                'left_encoder_sign': ParameterValue(
+                    LaunchConfiguration('left_encoder_sign'), value_type=int),
+                'right_encoder_sign': ParameterValue(
+                    LaunchConfiguration('right_encoder_sign'), value_type=int),
                 'wheelbase': ParameterValue(wheelbase, value_type=float),
             }],
         ),
