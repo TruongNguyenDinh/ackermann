@@ -62,7 +62,7 @@ ESP32 telemetry (74-byte COBS frame: encoder counts + ICM-20948 IMU)
    → mcu_bridge → /joint_states (rear wheels measured; front steering/wheel are *commanded/estimated*),
                   /imu/data, /imu/mag, /imu/temperature
    → ackermann_odometry_cpp (exe `ackermann_odometry`) → /odom + TF odom→base_footprint
-        (rear-encoder speed; yaw rate blended with gyro Z by timestamp match)
+        (rear-encoder speed; yaw rate blended with the newest gyro Z if within 20 ms)
 sllidar_ros2 → /scan (frame `laser`) → slam_toolbox → /map + TF map→odom → Nav2 costmaps
 ```
 

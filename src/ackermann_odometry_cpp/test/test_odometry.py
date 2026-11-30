@@ -11,6 +11,7 @@ import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import Imu
 from sensor_msgs.msg import JointState
 from tf2_msgs.msg import TFMessage
 
@@ -27,12 +28,15 @@ def test_encoder_odometry(publish_tf):
     transforms = []
     publisher = node.create_publisher(
         JointState, prefix + '/joint_states', qos_profile_sensor_data)
+    imu_publisher = node.create_publisher(
+        Imu, prefix + '/imu/data', qos_profile_sensor_data)
     node.create_subscription(Odometry, prefix + '/odom', odometry.append, 10)
     node.create_subscription(TFMessage, prefix + '/tf', transforms.append, 10)
     process = subprocess.Popen([
         os.environ['ODOMETRY_EXECUTABLE'], '--ros-args',
         '-p', 'publish_tf:=' + str(publish_tf).lower(),
         '-r', '/joint_states:=' + prefix + '/joint_states',
+        '-r', '/imu/data:=' + prefix + '/imu/data',
         '-r', '/odom:=' + prefix + '/odom',
         '-r', '/tf:=' + prefix + '/tf',
     ])
@@ -101,6 +105,20 @@ def test_encoder_odometry(publish_tf):
             assert transform.transform.translation.x == pytest.approx(0.1)
         else:
             assert not transforms
+
+        # Recent gyro sample: yaw rate moves gyro_weight (0.8) of the way from
+        # the wheel value (0.0) toward the gyro value (0.5).
+        imu = Imu()
+        imu.header.frame_id = 'imu_link'
+        imu.header.stamp.sec, imu.header.stamp.nanosec = 5, 200_000_000
+        imu.angular_velocity.z = 0.5
+        imu_publisher.publish(imu)
+        spin()
+        send(5.2, 0.5)
+        assert odometry[-1].twist.twist.angular.z == pytest.approx(0.4)
+        # Gyro sample too old (0.25 s): use the wheels only.
+        send(5.45, 0.5)
+        assert odometry[-1].twist.twist.angular.z == pytest.approx(0.0, abs=1e-9)
     finally:
         process.terminate()
         try:

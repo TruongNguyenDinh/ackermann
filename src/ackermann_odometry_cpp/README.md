@@ -23,8 +23,7 @@ positions for the front steering joints and the four wheel joints.
 | `gyro_weight` | `0.8` | Fraction of the accepted gyro correction; **initial tuning value, not measured on this robot** |
 | `gyro_z_bias` | `0.0` | Residual gyro Z bias in rad/s after ESP32 calibration |
 | `max_gyro_disagreement` | `0.5` | Maximum gyro correction relative to wheel yaw rate, rad/s; initial tuning value |
-| `imu_sync_tolerance` | `0.005` | Maximum timestamp difference to pair IMU and encoder, seconds |
-| `imu_wait_timeout` | `0.03` | Wait before falling back to encoder-only data, seconds |
+| `imu_sync_tolerance` | `0.02` | Use the newest gyro sample only if its timestamp is within this many seconds of the wheel sample |
 | `stationary_speed_threshold` | `0.005` | Both rear wheel speeds below this m/s suppress gyro drift |
 | `imu_frame` | `imu_link` | Required IMU frame; gyro Z must point up in the robot frame |
 
@@ -33,9 +32,9 @@ gyro_z - gyro_z_bias - wheel_yaw_rate, ±max_gyro_disagreement)`. Linear speed
 still comes from the two rear encoders. The existing circular-arc integration
 then updates `(x, y, yaw)`. This is a complementary rate blend, **not a full
 orientation estimator**; it does not use magnetometer or acceleration.
-Without a valid matching IMU sample, the previous encoder-only calculation
-remains in effect. The node waits up to 30 ms for an IMU sample with the same
-measurement timestamp, so ROS delivery order does not determine the result.
+Without a recent gyro sample, the encoder-only calculation is used. The node
+keeps only the newest gyro sample; at 100 Hz it is at most one sample (10 ms)
+older than the wheel sample, hence the 20 ms default tolerance.
 
 ESP32 should correct gyro bias while stationary, convert gyro to rad/s, align
 its positive Z with the robot's positive yaw, and stamp the original measurement
@@ -85,7 +84,7 @@ and the EKF as the sole publisher of `odom -> base_footprint`.
 
 The C++ command converter retains `/cmd_vel` in m/s and rad/s, steering output
 in radians, and wheel output in rad/s. It now scales both rear speeds together
-at saturation and rate-limits a common curvature. The `steering_axis_offset`
+at saturation and rate-limits one steering angle at the middle of the front axle. The `steering_axis_offset`
 default of `0.0369` m matches the existing URDF, giving `0.238` m between front
 steering pivots; this offset still requires physical measurement. Rear wheel
 track remains `0.3118` m. Per-wheel steering limit remains 15 degrees and wheel
