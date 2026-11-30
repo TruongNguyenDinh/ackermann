@@ -75,8 +75,8 @@ def generate_launch_description():
 
         # /cmd_vel -> steering angles and rear wheel speeds for the bridge.
         Node(
-            package='ackermann_kinematics', executable='ackerman_kinematic',
-            name='ackerman_kinematic', output='screen',
+            package='ackermann_kinematics', executable='ackermann_kinematics',
+            name='ackermann_kinematics', output='screen',
             parameters=[robot_yaml],
         ),
 

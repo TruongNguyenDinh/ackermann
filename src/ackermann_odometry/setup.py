@@ -20,10 +20,6 @@ setup(
             ['package.xml']
         ),
         (
-            os.path.join('share', package_name, 'launch'),
-            glob('launch/*.launch.py')
-        ),
-        (
             os.path.join('share', package_name, 'config'),
             glob('config/*.yaml')
         ),
@@ -36,18 +32,12 @@ setup(
     maintainer='rosdev',
     maintainer_email='truongnd1124@gmail.com',
 
-    description='Ackermann vehicle odometry',
+    description='SLAM mapping configuration (the odometry node is ackermann_odometry_cpp)',
     license='Apache-2.0',
 
     extras_require={
         'test': [
             'pytest',
-        ],
-    },
-
-    entry_points={
-        'console_scripts': [
-            'ackermann_odometry = ackermann_odometry.odom_node:main',
         ],
     },
 )

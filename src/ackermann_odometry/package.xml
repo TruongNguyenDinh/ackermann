@@ -3,16 +3,9 @@
 <package format="3">
   <name>ackermann_odometry</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
+  <description>SLAM mapping configuration (config/slam.yaml). The odometry node is ackermann_odometry_cpp.</description>
   <maintainer email="truongnd1124@gmail.com">rosdev</maintainer>
   <license>TODO: License declaration</license>
-
-  <depend>rclpy</depend>
-  <depend>sensor_msgs</depend>
-  <depend>nav_msgs</depend>
-  <depend>geometry_msgs</depend>
-  <depend>tf2_ros</depend>
-  <exec_depend>ackermann_odometry_cpp</exec_depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

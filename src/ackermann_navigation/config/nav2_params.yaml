@@ -57,10 +57,6 @@ bt_navigator:
       - nav2_drive_on_heading_cancel_bt_node
       - nav2_is_battery_charging_condition_bt_node
 
-bt_navigator_navigate_through_poses_rclcpp_node:
-  ros__parameters:
-bt_navigator_navigate_to_pose_rclcpp_node:
-  ros__parameters:
 controller_server:
   ros__parameters:
     # Giữ 20 Hz + model_dt 0.05 như bản cũ: vòng điều khiển dày, bám path tốt hơn
@@ -234,18 +230,6 @@ global_costmap:
         inflation_radius: 0.55
       always_send_full_costmap: True
 
-map_server:
-  ros__parameters:
-    # Overridden in launch by the "map" launch configuration or provided default value.
-    yaml_filename: ""
-
-map_saver:
-  ros__parameters:
-    save_map_timeout: 5.0
-    free_thresh_default: 0.25
-    occupied_thresh_default: 0.65
-    map_subscribe_transient_local: True
-
 planner_server:
   ros__parameters:
     # Both Ackermann behavior trees refresh paths every 5 seconds.
@@ -288,15 +272,6 @@ planner_server:
         tolerance: 1.0e-10
         do_refinement: true
 
-smoother_server:
-  ros__parameters:
-    smoother_plugins: ["simple_smoother"]
-    simple_smoother:
-      plugin: "nav2_smoother::SimpleSmoother"
-      tolerance: 1.0e-10
-      max_its: 1000
-      do_refinement: True
-
 behavior_server:
   ros__parameters:
     costmap_topic: local_costmap/costmap_raw
@@ -315,8 +290,6 @@ behavior_server:
     min_rotational_vel: 0.4
     rotational_acc_lim: 3.2
 
-robot_state_publisher:
-  ros__parameters:
 waypoint_follower:
   ros__parameters:
     loop_rate: 20

@@ -58,7 +58,7 @@ colcon build --packages-select ackermann_kinematics ackermann_odometry_cpp acker
 source install/setup.bash
 ros2 run ackermann_odometry_cpp ackermann_odometry
 # Separate terminal for command conversion:
-ros2 run ackermann_kinematics ackerman_kinematic
+ros2 run ackermann_kinematics ackermann_kinematics
 ```
 
 Run only one wheel odometry node and one publisher for `odom -> base_footprint`.

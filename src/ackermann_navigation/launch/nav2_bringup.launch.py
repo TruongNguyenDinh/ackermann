@@ -45,7 +45,7 @@ def generate_launch_description():
         name='controller_server',
         output='screen',
         parameters=[params_file],
-        # controller_server publish "cmd_vel_nav" (chua qua smoother)
+        # controller_server publishes "cmd_vel_nav" (not yet smoothed)
         remappings=[('cmd_vel', 'cmd_vel_nav')]
     )
 
@@ -87,8 +87,8 @@ def generate_launch_description():
         parameters=[params_file]
     )
 
-    # Lam min lenh van toc truoc khi day xuong ackerman_kinematic:
-    # nhan "cmd_vel_nav" tu controller_server, xuat ra "/cmd_vel" that
+    # Smooth velocity commands before they reach ackermann_kinematics:
+    # read "cmd_vel_nav" from controller_server, publish the real "/cmd_vel"
     velocity_smoother_node = Node(
         package='nav2_velocity_smoother',
         executable='velocity_smoother',
@@ -119,7 +119,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'params_file',
             default_value=default_params_path,
-            description='Duong dan file nav2_params.yaml'
+            description='Path to nav2_params.yaml'
         ),
         controller_server_node,
         planner_server_node,

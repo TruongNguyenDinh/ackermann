@@ -7,7 +7,7 @@ This repository is a ROS 2 Humble workspace. Each top-level package is built ind
 - `ackermann_bringup` holds the two robot launches: `mapping.launch.py` (online mapping) and `robot.launch.py` (saved map + Nav2).
 - `ackermann_description` contains URDF/Xacro, `model.launch.py`, RViz settings, and `config/robot.yaml` (the only place for robot dimensions).
 - `ackermann_kinematics`, `ackermann_odometry_cpp`, and `ackermann_mcu_bridge` are the C++ nodes used on the robot. `ackermann_mcu_bridge/firmware/ackermann_esp32s3/` is the ESP32-S3 Arduino sketch (also built by PlatformIO).
-- `ackermann_odometry` and `ackermann_navigation` hold SLAM and Nav2 configuration and launch files. `ackermann_kinematics_py` and `ackermann_msg` are legacy and unused.
+- `ackermann_odometry` and `ackermann_navigation` hold SLAM and Nav2 configuration (`ackermann_navigation` also has the Nav2 launch and behavior trees).
 - `ackermann_data_logger` records rosbag sessions; `sllidar_ros2` is the vendored RPLIDAR driver.
 - `.devcontainer/` and `docker-compose.yml` (repository root) define the ROS development container.
 
