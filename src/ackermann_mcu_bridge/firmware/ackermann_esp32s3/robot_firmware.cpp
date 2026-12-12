@@ -96,7 +96,7 @@ void writeSteeringPulse(int pulseUs)
     return;
   }
   const int limitedPulse = constrain(pulseUs, kServoPulseRightUs, kServoPulseLeftUs);
-  const uint32_t duty = static_cast<uint32_t>(limitedPulse) * 65535U / 20000U;
+  const uint32_t duty = static_cast<uint32_t>(limitedPulse) * 16383U / 20000U;
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcWrite(kServoPin, duty);
 #else
@@ -619,9 +619,10 @@ void setup()
     ARDUINO_USB_MODE, ARDUINO_USB_CDC_ON_BOOT);
   Serial.println("BOOT 2: configuring servo PWM GPIO41 at 50Hz");
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
-  servoPwmReady = ledcAttach(kServoPin, 50, 16);
+  // ESP32-S3 PWM is at most 14 bits; asking for 16 makes the attach fail.
+  servoPwmReady = ledcAttach(kServoPin, 50, 14);
 #else
-  servoPwmReady = ledcSetup(kServoLedcChannel, 50, 16) > 0.0;
+  servoPwmReady = ledcSetup(kServoLedcChannel, 50, 14) > 0.0;
   if (servoPwmReady) { ledcAttachPin(kServoPin, kServoLedcChannel); }
 #endif
   Serial.printf("BOOT 2 result: servo PWM %s\n", servoPwmReady ? "ready" : "FAILED");
