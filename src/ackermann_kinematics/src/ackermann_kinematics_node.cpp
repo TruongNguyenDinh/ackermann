@@ -2,15 +2,16 @@
 //   /steering_controller/commands       [left, right] front wheel angles, rad
 //   /wheel_velocity_controller/commands [left, right] rear wheel speeds, rad/s
 //
-// For every command:
-//   1. Turn the requested speed and turn rate into one steering angle at the
-//      middle of the front axle (bicycle model).
-//   2. Move the current steering angle toward it, no faster than
+// /cmd_vel only sets a target speed and a target steering angle (bicycle
+// model: one angle at the middle of the front axle). Every 20 ms the node:
+//   1. Moves the current speed toward the target, no faster than
+//      max_acceleration when speeding up or max_deceleration when slowing
+//      down (0 means no limit), like pressing and releasing a gas pedal.
+//   2. Moves the current steering angle toward the target, no faster than
 //      max_steering_rate.
-//   3. Compute both front wheel angles and both rear wheel speeds from the
-//      current steering angle.
-// When the car starts moving or changes direction, the rear wheels stay at
-// zero until the steering has turned to the requested angle.
+//   3. Computes both front wheel angles and both rear wheel speeds.
+// The car does not start moving (or reverse) until the steering is close to
+// the target. If /cmd_vel stops for command_timeout, the car slows to a stop.
 
 #include <algorithm>
 #include <chrono>
@@ -41,6 +42,15 @@ void require_positive(const std::string & name, double value)
   require(std::isfinite(value) && value > 0.0, name + " must be a positive number");
 }
 
+// Move value toward goal, changing it by at most rate * dt. A rate of 0 means no limit.
+double step_toward(double value, double goal, double rate, double dt)
+{
+  if (rate <= 0.0) {
+    return goal;
+  }
+  return value + std::clamp(goal - value, -rate * dt, rate * dt);
+}
+
 class AckermannKinematicsNode : public rclcpp::Node
 {
 public:
@@ -57,6 +67,8 @@ public:
     max_steering_angle_ = declare_parameter<double>("max_steering_angle", 0.261799);
     max_wheel_velocity_ = declare_parameter<double>("max_wheel_velocity", 20.0);
     max_steering_rate_ = declare_parameter<double>("max_steering_rate", 1.0);
+    max_acceleration_ = declare_parameter<double>("max_acceleration", 0.0);
+    max_deceleration_ = declare_parameter<double>("max_deceleration", 0.0);
     steering_alignment_tolerance_ =
       declare_parameter<double>("steering_alignment_tolerance", 0.035);
     command_timeout_ = declare_parameter<double>("command_timeout", 0.5);
@@ -76,6 +88,12 @@ public:
       "max_steering_angle must be below 90 degrees (pi/2 rad)");
     require_positive("max_wheel_velocity", max_wheel_velocity_);
     require_positive("max_steering_rate", max_steering_rate_);
+    require(
+      std::isfinite(max_acceleration_) && max_acceleration_ >= 0.0,
+      "max_acceleration must be zero (no limit) or positive");
+    require(
+      std::isfinite(max_deceleration_) && max_deceleration_ >= 0.0,
+      "max_deceleration must be zero (no limit) or positive");
     require_positive("command_timeout", command_timeout_);
     require(
       std::isfinite(steering_alignment_tolerance_) && steering_alignment_tolerance_ >= 0.0,
@@ -94,9 +112,10 @@ public:
     cmd_vel_sub_ = create_subscription<geometry_msgs::msg::Twist>(
       "/cmd_vel", 10,
       std::bind(&AckermannKinematicsNode::cmd_vel_callback, this, std::placeholders::_1));
-    watchdog_timer_ = create_wall_timer(
-      std::chrono::milliseconds(50),
-      std::bind(&AckermannKinematicsNode::check_timeout, this));
+    last_update_time_ = std::chrono::steady_clock::now();
+    update_timer_ = create_wall_timer(
+      std::chrono::milliseconds(20),
+      std::bind(&AckermannKinematicsNode::update, this));
 
     RCLCPP_INFO(
       get_logger(),
@@ -111,52 +130,64 @@ private:
   {
     if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->angular.z)) {
       RCLCPP_WARN(get_logger(), "Rejected cmd_vel with NaN or infinity");
-      stop();
+      stop_now();
       return;
     }
 
-    // Time since the previous command, used by the steering rate limit.
-    const auto now = std::chrono::steady_clock::now();
-    double dt = 0.0;
-    if (has_last_time_) {
-      dt = std::min(command_timeout_, std::chrono::duration<double>(now - last_time_).count());
-    }
-    last_time_ = now;
-    has_last_time_ = true;
-
-    double speed = msg->linear.x;
-    int direction = 0;            // +1 forward, -1 backward, 0 stopped
-    double target = steering_;    // When stopped, keep the steering where it is.
-    if (std::abs(speed) < kStoppedSpeed) {
-      speed = 0.0;
+    if (std::abs(msg->linear.x) < kStoppedSpeed) {
+      target_speed_ = 0.0;
+      target_steering_ = steering_;  // When stopped, keep the steering where it is.
     } else {
-      direction = speed > 0.0 ? 1 : -1;
+      target_speed_ = msg->linear.x;
       // Bicycle model: turn_rate = speed * tan(steering) / wheelbase.
-      target = std::atan(wheelbase_ * msg->angular.z / speed);
-      target = std::clamp(target, -max_center_steering_, max_center_steering_);
+      target_steering_ = std::clamp(
+        std::atan(wheelbase_ * msg->angular.z / msg->linear.x),
+        -max_center_steering_, max_center_steering_);
+    }
+    last_command_time_ = std::chrono::steady_clock::now();
+    active_ = true;
+    timed_out_ = false;
+  }
+
+  // Runs every 20 ms: move speed and steering toward the targets and publish.
+  void update()
+  {
+    const auto now = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(now - last_update_time_).count();
+    last_update_time_ = now;
+    if (!active_) {
+      return;
     }
 
-    // Starting or reversing while the steering is still far from the target:
-    // hold the rear wheels until the steering gets there.
-    if (direction != 0 && direction != last_direction_ &&
-      std::abs(target - steering_) > steering_alignment_tolerance_)
+    if (!timed_out_ &&
+      std::chrono::duration<double>(now - last_command_time_).count() > command_timeout_)
     {
-      waiting_for_steering_ = true;
+      RCLCPP_WARN(get_logger(), "cmd_vel timed out; slowing down to a stop");
+      timed_out_ = true;
+      target_speed_ = 0.0;
+      target_steering_ = steering_;
     }
 
-    const double max_step = max_steering_rate_ * dt;
-    steering_ += std::clamp(target - steering_, -max_step, max_step);
-
-    if (waiting_for_steering_ &&
-      std::abs(target - steering_) <= steering_alignment_tolerance_)
+    double goal_speed = target_speed_;
+    // Standing still: wait until the steering is close to the target.
+    if (speed_ == 0.0 &&
+      std::abs(target_steering_ - steering_) > steering_alignment_tolerance_)
     {
-      waiting_for_steering_ = false;
+      goal_speed = 0.0;
     }
-    if (direction != 0 && !waiting_for_steering_) {
-      last_direction_ = direction;
+    // Reversing: slow down to zero first.
+    if (goal_speed * speed_ < 0.0) {
+      goal_speed = 0.0;
     }
+    const bool speeding_up = std::abs(goal_speed) > std::abs(speed_);
+    speed_ = step_toward(
+      speed_, goal_speed, speeding_up ? max_acceleration_ : max_deceleration_, dt);
+    steering_ = step_toward(steering_, target_steering_, max_steering_rate_, dt);
 
-    publish(steering_, waiting_for_steering_ ? 0.0 : speed);
+    publish(steering_, speed_);
+    if (timed_out_ && speed_ == 0.0) {
+      active_ = false;  // Stopped: stay quiet until the next command.
+    }
   }
 
   // Publish wheel commands for a middle steering angle (rad) and a car speed (m/s).
@@ -188,23 +219,14 @@ private:
     wheel_pub_->publish(wheel_msg);
   }
 
-  // Stop the rear wheels and keep the steering where it is.
-  void stop()
+  // Stop the rear wheels at once and keep the steering where it is.
+  void stop_now()
   {
+    speed_ = 0.0;
+    target_speed_ = 0.0;
+    target_steering_ = steering_;
+    active_ = false;
     publish(steering_, 0.0);
-    last_direction_ = 0;
-    waiting_for_steering_ = false;
-    has_last_time_ = false;
-  }
-
-  void check_timeout()
-  {
-    if (has_last_time_ && std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - last_time_).count() > command_timeout_)
-    {
-      RCLCPP_WARN(get_logger(), "cmd_vel timed out; stopping rear wheels");
-      stop();
-    }
   }
 
   // Parameters
@@ -216,18 +238,23 @@ private:
   double max_center_steering_{0.0};
   double max_wheel_velocity_{0.0};
   double max_steering_rate_{0.0};
+  double max_acceleration_{0.0};
+  double max_deceleration_{0.0};
   double steering_alignment_tolerance_{0.0};
   double command_timeout_{0.5};
 
   // State
-  double steering_{0.0};  // Current middle steering angle, rad.
-  int last_direction_{0};
-  bool waiting_for_steering_{false};
-  bool has_last_time_{false};
-  std::chrono::steady_clock::time_point last_time_{};
+  double speed_{0.0};            // Current car speed, m/s.
+  double steering_{0.0};         // Current middle steering angle, rad.
+  double target_speed_{0.0};
+  double target_steering_{0.0};
+  bool active_{false};           // A command arrived and the car has not stopped yet.
+  bool timed_out_{false};
+  std::chrono::steady_clock::time_point last_command_time_{};
+  std::chrono::steady_clock::time_point last_update_time_{};
 
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_sub_;
-  rclcpp::TimerBase::SharedPtr watchdog_timer_;
+  rclcpp::TimerBase::SharedPtr update_timer_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr steering_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr wheel_pub_;
 };

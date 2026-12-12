@@ -74,10 +74,16 @@ def generate_launch_description():
         ),
 
         # /cmd_vel -> steering angles and rear wheel speeds for the bridge.
+        # Keyboard teleop jumps straight to full speed, so ramp speed and steering
+        # here: m/s^2 for speed, rad/s for steering. Tune these on the car.
         Node(
             package='ackermann_kinematics', executable='ackermann_kinematics',
             name='ackermann_kinematics', output='screen',
-            parameters=[robot_yaml],
+            parameters=[robot_yaml, {
+                'max_acceleration': 0.5,
+                'max_deceleration': 1.0,
+                'max_steering_rate': 0.4,
+            }],
         ),
 
         # Give the LiDAR and odometry a few seconds to start before SLAM needs them.

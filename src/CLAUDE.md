@@ -68,6 +68,7 @@ sllidar_ros2 → /scan (frame `laser`) → slam_toolbox → /map + TF map→odom
 
 How the launch files compose:
 - `ackermann_bringup/mapping.launch.py` and `robot.launch.py` are flat: each lists every node it starts (model.launch.py for TF, bridge, LiDAR include, C++ odometry, kinematics, slam_toolbox after 6 s). Mapping uses `async_slam_toolbox_node` with `ackermann_odometry/config/slam.yaml`; robot uses `localization_slam_toolbox_node` with `ackermann_navigation/config/slam.yaml` plus `map_file_name` from the `slam_map_file` launch argument, and includes `nav2_bringup.launch.py` after 15 s. slam_toolbox serves `/map`; don't add a separate `map_server`.
+- `ackermann_kinematics` updates every 20 ms and ramps toward the latest `/cmd_vel`. `max_acceleration`/`max_deceleration` default to 0 (no limit, used by `robot.launch.py`, where Nav2 smooths); `mapping.launch.py` sets them, plus a slower `max_steering_rate`, so keyboard teleop accelerates and steers gradually.
 - Robot dimensions live only in `ackermann_description/config/robot.yaml` (wheelbase, tracks, wheel radius, steering axis offset, max steering angle, max wheel speed). The URDF reads it with `xacro.load_yaml`, and the launches pass it to the bridge, kinematics, and odometry nodes. The node code defaults are only fallbacks for `ros2 run`.
 
 Invariants to preserve:
