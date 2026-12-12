@@ -36,10 +36,10 @@ def generate_launch_description():
         DeclareLaunchArgument('mcu_port', default_value='/dev/ttyS0'),
         DeclareLaunchArgument('mcu_baud', default_value='460800'),
         DeclareLaunchArgument(
-            'left_encoder_sign', default_value='1',
+            'left_encoder_sign', default_value='-1',
             description='Set to -1 if the left encoder count decreases while driving forward'),
         DeclareLaunchArgument(
-            'right_encoder_sign', default_value='-1',
+            'right_encoder_sign', default_value='1',
             description='Set to -1 if the right encoder count decreases while driving forward'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
 

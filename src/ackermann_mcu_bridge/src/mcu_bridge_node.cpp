@@ -201,8 +201,8 @@ public:
     port_ = declare_parameter<std::string>("port", "/dev/ttyS0");
     baud_rate_ = declare_parameter<int>("baud_rate", 460800);
     counts_per_revolution_ = declare_parameter<double>("counts_per_revolution", 27000.0);
-    left_encoder_sign_ = declare_parameter<int>("left_encoder_sign", 1);
-    right_encoder_sign_ = declare_parameter<int>("right_encoder_sign", -1);
+    left_encoder_sign_ = declare_parameter<int>("left_encoder_sign", -1);
+    right_encoder_sign_ = declare_parameter<int>("right_encoder_sign", 1);
     max_sample_gap_ = declare_parameter<double>("max_sample_gap", 0.5);
     wheelbase_ = declare_parameter<double>("wheelbase", 0.3187);
     front_track_ = declare_parameter<double>("front_track", 0.3118);
@@ -627,8 +627,8 @@ private:
   std::string port_;
   int baud_rate_{460800};
   double counts_per_revolution_{27000.0};
-  int left_encoder_sign_{1};
-  int right_encoder_sign_{-1};
+  int left_encoder_sign_{-1};
+  int right_encoder_sign_{1};
   double max_sample_gap_{0.5};
   double wheelbase_{0.3187};
   double front_track_{0.3118};

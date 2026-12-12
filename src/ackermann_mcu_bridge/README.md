@@ -34,10 +34,9 @@ phản hồi góc nên không thể tạo ra giá trị góc lái thực từ c�
 
 MCU bridge chuẩn hóa dấu count trước khi tạo `/joint_states`. Hai vận tốc bánh
 phải cùng dương khi đẩy xe thẳng về phía trước; nếu một encoder đếm ngược,
-đặt dấu riêng bánh đó thành `-1`. Launch hiện mặc định `left_encoder_sign=1`
-và `right_encoder_sign=-1` theo giả định bánh phải đang đảo chiều. Nếu phép
-đo thực tế cho thấy bánh trái là bánh đếm ngược, chạy với
-`left_encoder_sign:=-1 right_encoder_sign:=1`. Giá trị hợp lệ chỉ là `1` hoặc
+đặt dấu riêng bánh đó thành `-1`. Launch mặc định `left_encoder_sign=-1`
+và `right_encoder_sign=1`, đã đo trên xe thật: khi xe quay trái (gyro Z dương)
+thì vận tốc bánh phải phải lớn hơn bánh trái. Giá trị hợp lệ chỉ là `1` hoặc
 `-1`.
 
 ### Lọc IMU ở ESP32

@@ -73,6 +73,6 @@ How the launch files compose:
 Invariants to preserve:
 - Exactly **one** publisher each of `odom→base_footprint`, `/joint_states`, `/scan`, and Nav2. Don't run `joint_state_publisher` or a second bridge alongside the bringup (on a laptop use `model.launch.py publish_joint_states:=false`). The laptop and the Pi share `ROS_DOMAIN_ID=0`, so duplicates are possible across machines too.
 - The MCU wire protocol (v1) is specified byte by byte in `ackermann_mcu_bridge/README.md`, including a CRC test vector. Any change must be applied consistently to `mcu_bridge_node.cpp`, both firmware copies, and that README.
-- Encoder direction is normalized in the bridge (`left_encoder_sign=1`, `right_encoder_sign=-1` by default). The servo has no feedback, so front steering in `/joint_states` is never a measurement.
+- Encoder direction is normalized in the bridge (`left_encoder_sign=-1`, `right_encoder_sign=1` by default, measured on the car). The servo has no feedback, so front steering in `/joint_states` is never a measurement.
 - `ackermann_odometry` (Python) only installs `config/slam.yaml` for mapping; the odometry node is `ackermann_odometry_cpp`.
 - `ackermann_data_logger/config/topics.yaml` lists the recorded topics. Update it when topic names change.
