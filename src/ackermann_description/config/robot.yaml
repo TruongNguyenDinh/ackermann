@@ -9,5 +9,5 @@
     rear_track: 0.3118             # left to right rear wheel center
     wheel_radius: 0.063
     steering_axis_offset: 0.0369   # steering pivot inside the front wheel center
-    max_steering_angle: 0.261799   # 15 degrees, inside front wheel
+    max_steering_angle: 0.436332   # 25 degrees, inside front wheel (measured)
     max_wheel_velocity: 20.0       # rad/s

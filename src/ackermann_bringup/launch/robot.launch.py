@@ -33,7 +33,7 @@ def generate_launch_description():
             'params_file',
             default_value=share('ackermann_navigation', 'config', 'nav2_params.yaml'),
             description='Nav2 configuration file'),
-        DeclareLaunchArgument('mcu_port', default_value='/dev/ttyS0'),
+        DeclareLaunchArgument('mcu_port', default_value='/dev/ttyAMA0'),
         DeclareLaunchArgument('mcu_baud', default_value='460800'),
         DeclareLaunchArgument(
             'left_encoder_sign', default_value='-1',

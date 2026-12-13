@@ -64,8 +64,13 @@ toàn.
 đang chạy, rồi lưu pose graph SLAM vào thư mục map được mount từ host Pi:
 
 ```bash
-mkdir -p /home/rosdev/ros2_ws/src/maps
-ros2 service call /slam_toolbox/serialize_map slam_toolbox/srv/SerializePoseGraph "{filename: '/home/rosdev/ros2_ws/src/maps/my_map'}"
+ros2 run saver save_map my_map   # -> /home/rosdev/ros2_ws/maps/my_map.{posegraph,data,pgm,yaml}
+```
+
+Tên có dấu `/` được dùng nguyên làm đường dẫn. Lệnh tương đương bằng tay:
+
+```bash
+ros2 service call /slam_toolbox/serialize_map slam_toolbox/srv/SerializePoseGraph "{filename: '/home/rosdev/ros2_ws/maps/my_map'}"
 ```
 
 ## Bringup 2: Chạy xe tự động
@@ -92,13 +97,15 @@ tối đa) chỉ sửa ở **một chỗ**: `ackermann_description/config/robot.
 ## Phần cứng cần có
 
 Cả hai launch tự gọi `ackermann_mcu_bridge` và `sllidar_ros2` A1. Mặc định
-ESP32 nối UART qua `/dev/ttyS0` (460800 baud trên Pi hiện tại), LiDAR nối USB tại
+ESP32 nối UART qua `/dev/ttyAMA0` (460800 baud trên Pi hiện tại), LiDAR nối USB tại
 `/dev/ttyUSB0` (115200 baud). Có thể truyền `mcu_port:=...` hoặc
 `lidar_port:=...` nếu tên cổng khác. Trên Pi, GPIO14 (pin 8, TX) nối MCU RX;
 GPIO15 (pin 10, RX) nối MCU TX; nối chung GND (pin 6). Đây là UART mức logic
 3.3 V, không đưa tín hiệu 5 V vào GPIO. Bật UART hardware và tắt serial login
 console trên Pi host (không phải trong container) bằng `sudo raspi-config`
-→ Interface Options → Serial Port, rồi kiểm tra `/dev/ttyS0` tồn tại.
+→ Interface Options → Serial Port, thêm `dtoverlay=disable-bt` vào
+`/boot/firmware/config.txt` để UART PL011 ra GPIO14/15 (baud không lệch khi Pi
+hạ xung), khởi động lại rồi kiểm tra `/dev/ttyAMA0` tồn tại.
 Driver phát `/scan` với `frame_id=laser`; bridge phát `/joint_states`,
 `/imu/data` và gửi lệnh bánh/servo về ESP32 theo
 [giao thức MCU](../ackermann_mcu_bridge/README.md). Firmware ESP32 phải triển
@@ -131,7 +138,7 @@ cd /home/rosdev/ros2_ws
 colcon build --packages-up-to ackermann_bringup
 source install/setup.bash
 ls -l src/maps/my_map.*          # cần khi chạy robot.launch.py
-ls -l /dev/ttyS0 /dev/ttyUSB0    # UART MCU và USB LiDAR
+ls -l /dev/ttyAMA0 /dev/ttyUSB0    # UART MCU và USB LiDAR
 ros2 pkg prefix ackermann_bringup
 ros2 pkg prefix ackermann_mcu_bridge
 ros2 pkg prefix sllidar_ros2
@@ -150,9 +157,9 @@ ros2 run tf2_ros tf2_echo base_footprint laser
 ```
 
 Container Pi cần `network_mode: host` để DDS khám phá máy tính trong LAN và
-quyền truy cập thiết bị UART/USB (nhóm `tty` cho `/dev/ttyS0`, `dialout` cho
+quyền truy cập thiết bị UART/USB (nhóm `dialout` cho `/dev/ttyAMA0` và
 LiDAR). Kiểm tra `docker compose ps`, `docker exec -it ros2_humble bash`,
-`/dev/ttyS0` và `/dev/ttyUSB0` trước khi launch. `sllidar_ros2/` hiện
+`/dev/ttyAMA0` và `/dev/ttyUSB0` trước khi launch. `sllidar_ros2/` hiện
 là Git repository lồng, chưa được repo chính theo dõi. Nếu chép toàn bộ
 workspace bằng `rsync`, phải chép cả thư mục `src/sllidar_ros2`. Nếu clone
 riêng repo chính trên Pi, lấy đúng bản driver đang dùng trước khi build:

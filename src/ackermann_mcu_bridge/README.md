@@ -268,7 +268,7 @@ trên dây. Đây là chiều Pi → MCU trên **cùng UART** với mẫu đo ch
 | 18 | 2 | `watchdog_ms` | `uint16`, mặc định 200 ms |
 | 20 | 2 | `crc16` | CRC của byte 0–19, little-endian |
 
-Lệnh bánh được giới hạn tại `±20 rad/s`; góc lái trong giới hạn `±0.261799`
+Lệnh bánh được giới hạn tại `±20 rad/s`; góc lái trong giới hạn `±0.436332`
 rad. Nếu một trong hai topic thiếu/quá `command_timeout=0.3 s`, bridge gửi
 **hai vận tốc bằng 0** và giữ góc lái gần nhất. Hai topic phải được nhận
 cách nhau dưới 0.1 s để tránh ghép lệnh lái mới với vận tốc cũ. Mất UART
@@ -302,17 +302,21 @@ source /opt/ros/humble/setup.bash
 cd /home/rosdev/ros2_ws
 colcon build --packages-select ackermann_mcu_bridge ackermann_odometry_cpp
 source install/setup.bash
-ls -l /dev/ttyS0 /dev/ttyUSB0
+ls -l /dev/ttyAMA0 /dev/ttyUSB0
 ros2 run ackermann_mcu_bridge mcu_bridge --ros-args \
-  -p port:=/dev/ttyS0 -p baud_rate:=460800 -p counts_per_revolution:=27000
+  -p port:=/dev/ttyAMA0 -p baud_rate:=460800 -p counts_per_revolution:=27000
 ```
 
-Trên Pi 4 hiện tại, `/dev/serial0` trỏ tới `/dev/ttyS0`. GPIO14/TX (pin 8)
+Bridge dùng UART PL011 `/dev/ttyAMA0`, không dùng mini UART `/dev/ttyS0`: baud
+của mini UART tính theo xung nhịp core, nên lệch khi Pi hạ xung (ví dụ lúc thiếu
+áp) và làm hỏng gần hết gói telemetry. Để PL011 ra GPIO14/15, thêm
+`dtoverlay=disable-bt` vào `/boot/firmware/config.txt` (tắt Bluetooth), chạy
+`sudo systemctl disable hciuart` rồi khởi động lại Pi. GPIO14/TX (pin 8)
 nối MCU RX; GPIO15/RX (pin 10) nối MCU TX; nối chung GND (pin 6). Đây là mức
 UART logic 3.3 V, không nối tín hiệu 5 V. Bật UART hardware và tắt serial login
 console trên Pi host bằng `sudo raspi-config` → Interface Options → Serial
-Port, rồi khởi động lại Pi. Container cần thấy `/dev/ttyS0` và được thêm vào
-nhóm `tty`. Mở
+Port, rồi khởi động lại Pi. Container cần thấy `/dev/ttyAMA0` và được thêm vào
+nhóm `dialout`. Mở
 terminal khác để xem dữ liệu:
 
 ```bash

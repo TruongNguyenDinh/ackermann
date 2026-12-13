@@ -64,7 +64,7 @@ public:
     // The steering pivots sit this far inside the front wheel centers (as in the URDF).
     const double steering_axis_offset = declare_parameter<double>("steering_axis_offset", 0.0369);
     wheel_radius_ = declare_parameter<double>("wheel_radius", 0.063);
-    max_steering_angle_ = declare_parameter<double>("max_steering_angle", 0.261799);
+    max_steering_angle_ = declare_parameter<double>("max_steering_angle", 0.436332);
     max_wheel_velocity_ = declare_parameter<double>("max_wheel_velocity", 20.0);
     max_steering_rate_ = declare_parameter<double>("max_steering_rate", 1.0);
     max_acceleration_ = declare_parameter<double>("max_acceleration", 0.0);

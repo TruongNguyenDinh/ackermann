@@ -2,7 +2,8 @@
 
 Every node that runs is listed in this file:
 robot model (TF), MCU bridge, LiDAR, wheel odometry, cmd_vel converter,
-and slam_toolbox in mapping mode. Robot dimensions come from
+slam_toolbox in mapping mode, and Nav2 (nav:=false to skip it), so goals
+can be sent while the map is still being built. Robot dimensions come from
 ackermann_description/config/robot.yaml.
 """
 
@@ -12,6 +13,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo, TimerAction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -26,7 +28,7 @@ def generate_launch_description():
     robot_yaml = share('ackermann_description', 'config', 'robot.yaml')
 
     return LaunchDescription([
-        DeclareLaunchArgument('mcu_port', default_value='/dev/ttyS0'),
+        DeclareLaunchArgument('mcu_port', default_value='/dev/ttyAMA0'),
         DeclareLaunchArgument('mcu_baud', default_value='460800'),
         DeclareLaunchArgument(
             'left_encoder_sign', default_value='-1',
@@ -35,6 +37,9 @@ def generate_launch_description():
             'right_encoder_sign', default_value='1',
             description='Set to -1 if the right encoder count decreases while driving forward'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
+        DeclareLaunchArgument(
+            'nav', default_value='true',
+            description='Start Nav2 on the growing map (goals from RViz while mapping)'),
 
         # Robot model: fixed TF from base_footprint to the LiDAR, IMU and wheels.
         IncludeLaunchDescription(
@@ -92,6 +97,14 @@ def generate_launch_description():
                 package='slam_toolbox', executable='async_slam_toolbox_node',
                 name='slam_toolbox', output='screen',
                 parameters=[share('ackermann_odometry', 'config', 'slam.yaml')],
+            ),
+        ]),
+
+        # Nav2 plans on slam_toolbox's live /map; unknown space is allowed.
+        TimerAction(period=15.0, condition=IfCondition(LaunchConfiguration('nav')), actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(
+                    share('ackermann_navigation', 'launch', 'nav2_bringup.launch.py')),
             ),
         ]),
 

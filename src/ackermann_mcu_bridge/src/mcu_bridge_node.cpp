@@ -198,7 +198,7 @@ public:
   McuBridge()
   : Node("mcu_bridge")
   {
-    port_ = declare_parameter<std::string>("port", "/dev/ttyS0");
+    port_ = declare_parameter<std::string>("port", "/dev/ttyAMA0");
     baud_rate_ = declare_parameter<int>("baud_rate", 460800);
     counts_per_revolution_ = declare_parameter<double>("counts_per_revolution", 27000.0);
     left_encoder_sign_ = declare_parameter<int>("left_encoder_sign", -1);
@@ -207,7 +207,7 @@ public:
     wheelbase_ = declare_parameter<double>("wheelbase", 0.3187);
     front_track_ = declare_parameter<double>("front_track", 0.3118);
     steering_axis_offset_ = declare_parameter<double>("steering_axis_offset", 0.0369);
-    max_steering_angle_ = declare_parameter<double>("max_steering_angle", 0.261799);
+    max_steering_angle_ = declare_parameter<double>("max_steering_angle", 0.436332);
     max_wheel_velocity_ = declare_parameter<double>("max_wheel_velocity", 20.0);
     command_timeout_ = declare_parameter<double>("command_timeout", 0.3);
     mcu_watchdog_ms_ = declare_parameter<int>("mcu_watchdog_ms", 200);
@@ -633,7 +633,7 @@ private:
   double wheelbase_{0.3187};
   double front_track_{0.3118};
   double steering_axis_offset_{0.0369};
-  double max_steering_angle_{0.261799};
+  double max_steering_angle_{0.436332};
   double max_wheel_velocity_{20.0};
   double command_timeout_{0.3};
   int mcu_watchdog_ms_{200};

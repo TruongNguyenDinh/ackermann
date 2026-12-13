@@ -57,7 +57,7 @@ constexpr int kLeftEncoderSign = 1;
 constexpr int kRightEncoderSign = 1;
 
 // Steering calibration supplied by the user. ROS delta > 0 means turn left.
-constexpr float kMaxSteeringRad = 0.261799F;  // 15 degrees.
+constexpr float kMaxSteeringRad = 0.436332F;  // 25 degrees, measured on the car.
 constexpr int kServoPulseLeftUs = 1950;
 constexpr int kServoPulseCenterUs = 1575;
 constexpr int kServoPulseRightUs = 1200;

@@ -81,8 +81,10 @@ public:
     if (publish_tf_) {
       tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
     }
+    // Deeper queue than SensorDataQoS's 5: /joint_states comes at 100 Hz, and
+    // a short stall (e.g. publishing /tf to a slow WiFi reader) must not drop samples.
     joint_sub_ = create_subscription<sensor_msgs::msg::JointState>(
-      "/joint_states", rclcpp::SensorDataQoS(),
+      "/joint_states", rclcpp::SensorDataQoS().keep_last(50),
       std::bind(&AckermannOdometry::joint_state_callback, this, std::placeholders::_1));
     if (use_imu_) {
       imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
