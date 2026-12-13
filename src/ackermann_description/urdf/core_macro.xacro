@@ -26,6 +26,15 @@
         </joint>
         <link name="imu_link"/>
 
+        <!-- Front axle center on the ground, for viewing/reading the position
+             (e.g. map -> front_axle). Control stays on base_footprint (rear axle). -->
+        <joint name="base_footprint_to_front_axle_joint" type="fixed">
+            <origin xyz="${wheelbase} 0.0 0.0" rpy="0.0 0.0 0.0"/>
+            <parent link="base_footprint"/>
+            <child link="front_axle"/>
+        </joint>
+        <link name="front_axle"/>
+
         <joint name="base_footprint_to_base_link_joint" type="fixed">
             <origin xyz="${wheelbase / 2.0} 0 ${wheel_radius}" rpy="0.0 0.0 0.0"/>
             <parent link="base_footprint"/>
